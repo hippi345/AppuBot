@@ -5,7 +5,7 @@
 // Mac's own settings (`settings.heyAppu`); the page shows only once Hey Appu is on, or in the browser preview with
 // `?heyappu=on`.
 import { useCallback, useEffect, useState } from 'react';
-import { HEY_APPU_LIMITS, heyAppuPickSupport, type HeyAppuMode, type HeyAppuModelPick, type HeyAppuSettings, type HeyAppuTolerance } from '@appubot/protocol';
+import { HEY_APPU_LIMITS, heyAppuAvailable, heyAppuPickSupport, type HeyAppuMode, type HeyAppuModelPick, type HeyAppuSettings, type HeyAppuTolerance } from '@appubot/protocol';
 import { Button, Select, SettingsSegmented, Switch, TitleTag } from '../../../components/ui';
 import { MAC_WINDOW, PLATFORM } from '../../../lib/platform';
 import { native } from '../../../lib/native';
@@ -25,10 +25,13 @@ type Keys = Awaited<ReturnType<ReturnType<typeof native>['heyAppuKeys']>>;
 
 const forced = (): boolean => typeof location !== 'undefined' && new URLSearchParams(location.search).get('heyappu') === 'on';
 
-/** The page shows on a Mac (Hey Appu itself is off by default, in beta), while it is on, and in the browser preview with `?heyappu=on`. */
+/**
+ * The page shows on a Mac (Hey Appu itself is off by default, in beta), while it is on, and in the browser preview with
+ * `?heyappu=on`; never while Hey Appu is out of the product (`HEY_APPU_AVAILABLE`).
+ */
 export function useHeyAppuShown(): boolean {
   const on = useStore((s) => !!macSettingsOf(s)?.heyAppu?.enabled);
-  return MAC_WINDOW || on || forced();
+  return heyAppuAvailable() && (MAC_WINDOW || on || forced());
 }
 
 function update(patch: Partial<HeyAppuSettings>): void {
@@ -41,7 +44,7 @@ const MODE_LABEL = { background: 'heyAppu.mode.background', drive: 'heyAppu.mode
 const TOLERANCES: HeyAppuTolerance[] = ['sensitive', 'standard', 'assistive'];
 const TOLERANCE_LABEL = { sensitive: 'heyAppu.settings.tolerance.sensitive', standard: 'heyAppu.settings.tolerance.standard', assistive: 'heyAppu.settings.tolerance.assistive' } as const;
 const COUNTDOWNS = Array.from({ length: HEY_APPU_LIMITS.countdownMaxS - HEY_APPU_LIMITS.countdownMinS + 1 }, (_, i) => HEY_APPU_LIMITS.countdownMinS + i);
-const CONTROL = 'w-full @min-[440px]:w-auto';
+const CONTROL = 'w-full @min-[400px]:w-auto';
 
 /**
  * A model row: chat's picker, its "Automatic" row while none is picked. `levels`: false keeps no level (Fast checks run

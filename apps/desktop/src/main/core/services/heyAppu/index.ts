@@ -6,16 +6,12 @@
  * read from the helper when a turn asks for the frame's table; held frames come from its events.
  * Requests are routed (route.ts): long jobs go to a bot through `chat.send`, and the bot's turn leaves AppuBot behind.
  */
-import { writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { spawnCommand } from '@appubot/agent-runtime';
-import { HEY_APPU_SETTINGS_DEFAULTS, isCloudHearer, type HeyAppuPlatform, type HeyAppuSettings } from '@appubot/protocol';
+import { HEY_APPU_SETTINGS_DEFAULTS, heyAppuOn, isCloudHearer, type HeyAppuPlatform, type HeyAppuSettings } from '@appubot/protocol';
 import type { CoreCtx } from '../../context';
 import type { Clock, ElementStore, HeyAppuHelper, ModelResolver } from './contracts';
 import { HeyAppuCursor } from './cursor';
 import { DesktopHeyAppuHelper } from './desktop/helper';
-import { UIA_READER_PS, UiaReader } from './desktop/uia';
+import { uiaReader } from './desktop/reader';
 import { HeyAppuElements } from './elements';
 import { HeyAppuFrames, type FrameImages } from './frames';
 import { createGate } from './gate';
@@ -74,15 +70,24 @@ export function createHeyAppu(ctx: CoreCtx, parts: HeyAppuParts): HeyAppuSession
   const host = ctx.deps.agentCursor;
   const apps = helper.runningApps ? (helper as RunningApps) : undefined;
   const router = new HeyAppuRouter({
-    bots: () => ctx.s.bots.list(),
+    // this computer's bots, then the account's brain's (core services/brainLink.ts) not already here
+    bots: () => {
+      const here = ctx.s.bots.list();
+      const ids = new Set(here.map((b) => b.id));
+      return [...here, ...ctx.s.cloudAccount.link.bots().filter((b) => !ids.has(b.id))];
+    },
     defaultBot: () => settings().defaultBot,
     recentBot: () => recentBot(ctx),
     decider: async () => (await parts.models.resolve()).decider,
     send: (botId, text, o) => {
+      // one of the brain's bots: an ordinary message over its gateway (the cloud has no hand-off mark yet)
+      if (!ctx.s.bots.list().some((b) => b.id === botId) && ctx.s.cloudAccount.link.has(botId)) {
+        return ctx.s.cloudAccount.link.send(botId, text).then((r) => ({ ...r, computer: 'cloud' as const }));
+      }
       const sent = ctx.s.chat.send({ botId, text, attachments: [], images: [] }, 'desktop', { preface: o.preface, waits: true, heyAppu: { origin: o.origin } });
       return { threadId: sent.userMessage.threadId, agentMessageId: sent.agentMessageId };
     },
-    warm: (botId) => { try { ctx.s.chat.warm(botId, undefined, { session: true }); } catch (e) { ctx.log.warn('hey appu: the bot did not warm', String(e)); } },
+    warm: (botId) => { if (!ctx.s.bots.list().some((b) => b.id === botId)) return; try { ctx.s.chat.warm(botId, undefined, { session: true }); } catch (e) { ctx.log.warn('hey appu: the bot did not warm', String(e)); } },
     stayBehind: (id) => ctx.s.computer.stayBehind(id),
   });
   if (parts.records && apps) parts.records.runningApps = () => apps.runningApps();
@@ -136,14 +141,6 @@ function recentBot(ctx: CoreCtx): string | undefined {
   return best?.botId;
 }
 
-/** Windows' UI Automation reader, its script written to the temp folder once. */
-function uiaReader(): UiaReader {
-  const scriptPath = join(tmpdir(), `appubot-heyappu-uia-${process.pid}.ps1`);
-  writeFileSync(scriptPath, UIA_READER_PS, 'utf8');
-  const exe = join(process.env.SystemRoot || process.env.windir || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-  return new UiaReader((cmd, args) => spawnCommand(cmd, args, { stdio: ['pipe', 'pipe', 'ignore'] }), { exe, scriptPath });
-}
-
 /** This computer's helper, or undefined where Hey Appu can't run (yet). */
 function helperFor(ctx: CoreCtx, clock: Clock): { helper: HeyAppuHelper & Partial<RunningApps>; platform: HeyAppuPlatform; close?: () => void } | undefined {
   if (process.platform === 'darwin') {
@@ -152,7 +149,7 @@ function helperFor(ctx: CoreCtx, clock: Clock): { helper: HeyAppuHelper & Partia
   }
   const host = ctx.deps.heyAppuDesktop;
   if (process.platform === 'win32' && host) {
-    const uia = uiaReader();
+    const uia = uiaReader('heyappu');
     const helper = new DesktopHeyAppuHelper({ platform: 'windows', host, cua: () => ctx.s.computer.cuaCall(), uia, clock });
     return { helper, platform: 'windows', close: () => { helper.close(); uia.stop(); } };
   }
@@ -179,7 +176,7 @@ export function runHeyAppu(ctx: CoreCtx, models: () => ModelResolver, records?: 
     close = undefined;
   };
   const sync = (): void => {
-    const on = !!ctx.s.settings.get().heyAppu?.enabled;
+    const on = heyAppuOn(ctx.s.settings.get().heyAppu);
     if (on && !ctx.s.heyAppu) {
       const clock = { now: () => Date.now() };
       const got = helperFor(ctx, clock);

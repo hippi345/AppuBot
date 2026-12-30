@@ -10,8 +10,13 @@ const calls: { method: string; params: unknown }[] = [];
 let refuseAdd: string | null = null;
 /** the Mac's sign-out fails (its gateway didn't answer) */
 let failSignOut = false;
+/** the Mac's account deletion fails (the backend refused it) */
+let failDelete = false;
 const openedLinks: string[] = [];
 
+/** the page runs in a browser (the desktop's core opens the pages itself) */
+const where = vi.hoisted(() => ({ web: true }));
+vi.mock('../../lib/platform', async (orig) => ({ ...(await orig<typeof import('../../lib/platform')>()), get IS_WEB() { return where.web; } }));
 vi.mock('../../lib/native', () => ({ native: () => ({ openExternal: async (url: string) => { openedLinks.push(url); } }) }));
 vi.mock('../../lib/gateway', async (orig) => {
   const real = await orig<typeof import('../../lib/gateway')>();
@@ -21,6 +26,7 @@ vi.mock('../../lib/gateway', async (orig) => {
       call: async (method: string, params: unknown) => {
         calls.push({ method, params });
         if (method === 'cloudAccount.signOut' && failSignOut) throw new Error('No answer.');
+        if (method === 'cloudAccount.deleteAccount' && failDelete) throw new Error('Refused.');
         if (method === 'cloudAccount.checkout') return { checkoutUrl: 'https://checkout.test/x', sessionId: 'cks_test' };
         if (method === 'cloudAccount.addComputer') { if (refuseAdd) throw new real.GatewayError(refuseAdd, 'Refused.'); return { checkoutUrl: 'https://checkout.test/more', sessionId: 'cks_more' }; }
         if (method === 'cloudAccount.renameComputer') return { id: (params as { computer: string }).computer, name: (params as { name: string }).name, kind: 'cloud' };
@@ -30,7 +36,7 @@ vi.mock('../../lib/gateway', async (orig) => {
   };
 });
 
-import { addComputer, buyCloud, cancelPlanChange, openBilling, renameComputer, signOutOfCloud, target, useCloud } from './cloudAccount';
+import { addComputer, buyCloud, cancelPlanChange, deleteCloudAccount, openBilling, renameComputer, signOutOfCloud, target, useCloud } from './cloudAccount';
 
 const checkouts = () => calls.filter((c) => c.method === 'cloudAccount.checkout').map((c) => c.params);
 const signedIn = { signedIn: true } as CloudAccountView;
@@ -38,6 +44,16 @@ const signedIn = { signedIn: true } as CloudAccountView;
 beforeEach(() => {
   calls.length = 0;
   useCloud.setState({ view: signedIn, busy: {} });
+});
+
+describe('a page of the account', () => {
+  it('opens once: from the page in the web app, by the core in the desktop app', async () => {
+    const open = async () => { openedLinks.length = 0; await buyCloud('pro', 'monthly'); await addComputer('pro', 'monthly'); await openBilling(); return [...openedLinks]; };
+    refuseAdd = null;
+    expect((await open()).slice(0, 2)).toEqual(['https://checkout.test/x', 'https://checkout.test/more']);
+    where.web = false;
+    try { expect(await open()).toEqual([]); } finally { where.web = true; }
+  });
 });
 
 describe('buyCloud', () => {
@@ -78,6 +94,21 @@ describe('signing out', () => {
     failSignOut = true;
     expect(await signOutOfCloud()).toBe(false);
     expect(calls.map((c) => c.method)).toEqual(['cloudAccount.signOut']);
+  });
+});
+
+describe('deleting the account', () => {
+  beforeEach(() => { failDelete = false; });
+
+  it('says so once the account is gone and the Mac signed out', async () => {
+    expect(await deleteCloudAccount()).toBe(true);
+    expect(calls.map((c) => c.method)).toEqual(['cloudAccount.deleteAccount', 'cloudAccount.status']);
+  });
+
+  it('says it failed, so nothing is dropped, when the backend refused', async () => {
+    failDelete = true;
+    expect(await deleteCloudAccount()).toBe(false);
+    expect(calls.map((c) => c.method)).toEqual(['cloudAccount.deleteAccount']);
   });
 });
 

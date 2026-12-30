@@ -52,9 +52,9 @@ describe('the account row', () => {
     return src.slice(from, src.indexOf('export function Rail'));
   };
 
-  it('is a rail button like the tabs, filled while its menu, Settings or Billing is open', () => {
-    expect(row()).toContain("<RailButton {...p} label={label} tip={name ?? t('common.settings')} on={p['aria-expanded'] || shown}>");
-    expect(row()).toContain('s.settingsSection !== null || s.billingOpen');
+  it('is a rail button like the tabs (round, as the rail\'s foot), filled while its menu or Settings is open', () => {
+    expect(row()).toContain("<RailButton {...p} round label={label} tip={name ?? t('common.settings')} on={p['aria-expanded'] || shown}>");
+    expect(row()).toContain('s.settingsSection !== null');
     expect(row()).not.toMatch(/RAISED|ab-pill|rounded-full/);
   });
 
@@ -63,7 +63,8 @@ describe('the account row', () => {
     expect(row()).not.toMatch(/truncate text-copy/);
   });
 
-  it('draws the picture at the rail icons\' size', () => {
-    expect(row()).toContain('size={RAIL_ICON.size}');
+  it('draws the picture filling the button\'s circle, the signed-out person at the rail icons\' size', () => {
+    expect(row()).toContain('size={RAIL_AVATAR}');
+    expect(row()).toContain('<Icon icon={User} {...RAIL_ICON} />');
   });
 });

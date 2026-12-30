@@ -12,9 +12,10 @@ import { refreshComputerName } from './computerName';
 import { imageToJpeg } from './imageConvert';
 import { browserMayOpen, keepOutOfBrowser, mainWindow, markQuitting, themeBackground, titleBarOverlay, windowButtonsAt } from './window';
 import { registerVoiceBarIpc } from './voiceBar';
-import { dashboardWindow, registerDashboardWindowIpc, themeDashboardWindow, tintDashboardButtons } from './dashboardWindow';
+import { DASHBOARD_LIGHTS, dashboardWindow, registerDashboardWindowIpc, themeDashboardWindow, tintDashboardButtons } from './dashboardWindow';
 import { registerSupportChatIpc } from './supportChat';
 import { RemoteFiles, type RemoteFileRef } from './remoteFiles';
+import { registerBrainWireIpc } from './brainWire';
 import { registerChatPictureIpc } from './chatPicture';
 import { registerDirectoryIpc } from './directory';
 import { registerGithubStarIpc } from './githubStar';
@@ -132,7 +133,7 @@ export function registerIpc(core: Core): void {
   keepOutOfBrowser(core.ownerToken);
   registerVoiceBarIpc();
   registerDashboardWindowIpc();
-  registerSupportChatIpc(core.ctx.log);
+  registerSupportChatIpc(core.ctx.log, () => core.services.cloudAccount.supportIdentity());
   ipcMain.handle('appubot:getGateway', () => ({
     url: `http://127.0.0.1:${core.gateway.port}`,
     token: core.ownerToken,
@@ -170,6 +171,7 @@ export function registerIpc(core: Core): void {
     return !(await shell.openPath(file));
   });
   registerRemoteFilesIpc(core.ctx.paths.dataDir, () => core.ctx.s.settings.get().storage.cloudCopyMb);
+  registerBrainWireIpc(core.services.cloudAccount);
   registerChatPictureIpc(core.ctx.paths.dataDir);
   registerDirectoryIpc();
   registerGithubStarIpc(core, openExternalSafe);
@@ -204,9 +206,9 @@ export function registerIpc(core: Core): void {
     } catch { return null; }
   });
   ipcMain.handle('appubot:setTheme', (_e, t: 'system' | 'light' | 'dark') => {
+    // `updated` below repaints the windows when light or dark changes with it; nothing else may: the page reports its
+    // colour under the window buttons again only after that
     nativeTheme.themeSource = t === 'light' || t === 'dark' ? t : 'system';
-    if (process.platform !== 'darwin') themeWindow(mainWindow());
-    themeDashboardWindow();
   });
   ipcMain.handle('appubot:getNativeTheme', () => nativeTheme.shouldUseDarkColors);
   nativeTheme.on('updated', () => {
@@ -233,7 +235,7 @@ export function registerIpc(core: Core): void {
   ipcMain.on('appubot:windowChrome', (e) => {
     const win = BrowserWindow.fromWebContents(e.sender);
     if (process.platform !== 'darwin' || !win || (win !== mainWindow() && win !== dashboardWindow())) return;
-    win.setWindowButtonPosition(windowButtonsAt(e.sender.getZoomFactor()));
+    win.setWindowButtonPosition(win === mainWindow() ? windowButtonsAt(e.sender.getZoomFactor()) : windowButtonsAt(e.sender.getZoomFactor(), DASHBOARD_LIGHTS));
     e.sender.send('appubot:fullScreen', win.isFullScreen());
   });
   // Windows and Linux: the window buttons on the colour of the strip under them, as the page reports it

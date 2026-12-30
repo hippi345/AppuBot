@@ -13,6 +13,7 @@
  */
 import { z } from 'zod';
 import { AppConnectionSchema, AppToolkitSchema, CloudTeamLogins } from './entities';
+import { CreditsHistorySchema, CreditsSchema } from './credits';
 import { withoutRetired } from './freeModels';
 import { ROOM_ID_RE } from './connect';
 import { PAIR_GRANT_MAX } from './pairGrant';
@@ -173,6 +174,17 @@ export const CloudPromoSchema = z.object({
 });
 export type CloudPromo = z.infer<typeof CloudPromoSchema>;
 
+/**
+ * `GET /v1/support/identity`: who the signed-in person is to the support chat (Chatwoot): the account's id as its
+ * identifier and, once the backend holds the inbox's HMAC token, `identifier_hash` (HMAC-SHA256 of the identifier,
+ * hex), with which Chatwoot marks the contact verified. The token itself stays on the backend.
+ */
+export const CloudSupportIdentitySchema = z.object({
+  identifier: z.string().min(1).max(200),
+  identifier_hash: z.string().regex(/^[0-9a-f]{64}$/).optional(),
+});
+export type CloudSupportIdentity = z.infer<typeof CloudSupportIdentitySchema>;
+
 // ---------------------------------------------------------------------------------------------------------------
 // Accounts and sign-in (§6.5)
 
@@ -291,6 +303,8 @@ export const CloudAccountSchema = z.object({
   teams: z.array(z.lazy(() => CloudTeamSummarySchema)).optional(),
   /** team invites waiting for this person's email */
   invites: z.array(z.lazy(() => CloudInviteForMeSchema)).optional(),
+  /** the person may delete their account from the app (`POST /v1/account/delete`); absent: the app offers no Delete account */
+  canDelete: z.boolean().optional().catch(undefined),
 });
 export type CloudAccount = z.infer<typeof CloudAccountSchema>;
 
@@ -311,7 +325,13 @@ export const CloudAuthFirebaseRequestSchema = z.object({ idToken: z.string().min
  * Firebase, swapped the ID token for a one-time grant and returned to `appubot://cloud/signed-in?code=…&state=…`
  * (or the phone's own return link); the app swaps the `code` with its verifier.
  */
-export const CloudAuthPkceRequestSchema = z.object({ code: z.string().min(16).max(200), codeVerifier: z.string().min(43).max(128), device: CloudDeviceSchema });
+/**
+ * An app's install id: a hash the app makes of its machine's or install's own id (the desktop from the machine id, the
+ * phone from an id it keeps), sent with a sign-in only. The backend hashes it again and counts the free hour and the
+ * trial once per device by it; it is never shown.
+ */
+export const CloudInstallIdSchema = z.string().regex(/^[A-Za-z0-9_-]{32,128}$/);
+export const CloudAuthPkceRequestSchema = z.object({ code: z.string().min(16).max(200), codeVerifier: z.string().min(43).max(128), device: CloudDeviceSchema, installId: CloudInstallIdSchema.optional() });
 /** the browser sign-in page's query: `/sign-in?challenge=…&redirect=…&state=…` */
 export const CloudSignInQuerySchema = z.object({
   challenge: z.string().regex(/^[A-Za-z0-9_-]{43}$/), state: z.string().min(8).max(200),
@@ -370,6 +390,12 @@ export const CloudPriceSchema = z.object({
 });
 export type CloudPrice = z.infer<typeof CloudPriceSchema>;
 
+/**
+ * What a plan gives where its bots run in AppuBot Cloud and start a computer only for a job: Usage Credits a month and
+ * how many computers may run at once. The plan cards then say this instead of one computer's size.
+ */
+export const CloudPlanGivesSchema = z.object({ credits: z.number().int().nonnegative(), computers: z.number().int().positive() });
+export type CloudPlanGives = z.infer<typeof CloudPlanGivesSchema>;
 /** one plan as the catalog lists it (`GET /v1/billing/catalog`): its shape and the price of each interval Dodo sells */
 export const CloudCatalogPlanSchema = z.object({
   id: CloudPlanId, name: z.string(),
@@ -380,6 +406,13 @@ export const CloudCatalogPlanSchema = z.object({
   monthly: CloudPriceSchema.optional(), yearly: CloudPriceSchema.optional(),
   /** how many people its workspace takes, its owner included (`CLOUD_PLAN_SEATS`); absent from a backend from before */
   seats: z.number().int().positive().optional().catch(undefined),
+  /**
+   * The plan's cloud storage in bytes: the files its cloud computer keeps between tasks.
+   * Absent until the cloud brain is on (a backend from before, or before launch): show `shape.disk` as before.
+   */
+  storageQuotaBytes: z.number().int().nonnegative().optional().catch(undefined),
+  /** absent: the plan is one computer (`shape`) */
+  gives: CloudPlanGivesSchema.optional().catch(undefined),
 });
 export type CloudCatalogPlan = z.infer<typeof CloudCatalogPlanSchema>;
 /** a Work plan in the catalog: the base price of each interval, the price per member and how many members it takes */
@@ -390,6 +423,9 @@ export const CloudWorkCatalogPlanSchema = z.object({
   /** what each member after the first adds (the seat add-on's price at that interval; the base includes the first) */
   perMember: z.object({ monthly: CloudPriceSchema.optional(), yearly: CloudPriceSchema.optional() }),
   minMembers: z.number().int().positive(), maxMembers: z.number().int().positive(),
+  /** as a personal plan's; the team shares them */
+  storageQuotaBytes: z.number().int().nonnegative().optional().catch(undefined),
+  gives: CloudPlanGivesSchema.optional().catch(undefined),
 });
 export type CloudWorkCatalogPlan = z.infer<typeof CloudWorkCatalogPlanSchema>;
 /**
@@ -401,15 +437,27 @@ export const CloudCatalogSchema = z.object({
   plans: z.array(CloudCatalogPlanSchema), asOf: Ms,
   work: z.object({ plans: z.array(CloudWorkCatalogPlanSchema), members: z.object({ min: z.number().int(), max: z.number().int(), default: z.number().int() }) }).optional(),
   /**
-   * The free trial a first plan starts with, in days (every plan, a card on file, the first charge when it ends);
+   * The free trial a first plan starts with, in days (on `trialPlans`, a card on file, the first charge when it ends);
    * 0 or absent: none. What a signed-out visitor is offered; a signed-in person's own is `CloudAccount.trialDays`.
    */
   trialDays: z.number().int().nonnegative().optional().catch(undefined),
+  /** what a free account gets of the cloud: its days there and its one-time Usage Credits, for a computer (`credits`) and for AI (`aiCredits`). Absent: nothing */
+  freeCloud: z.object({ days: z.number().int().positive(), credits: z.number().int().nonnegative(), aiCredits: z.number().int().nonnegative().optional().catch(undefined) }).optional().catch(undefined),
+  /**
+   * The plans a first plan's trial comes with (2026-12-19: Starter and Pro); any other is paid in full from the first
+   * day. Absent: every plan (a backend from before). Plan ids as strings, so one this app doesn't know is no error.
+   */
+  trialPlans: z.array(z.string()).optional().catch(undefined),
   /**
    * What those trial days cost, charged as the trial starts (2026-11-19: $1, so a card that can't pay never starts
    * one); the plan's own price is charged when they end. Absent: the trial is free (or from a backend from before).
    */
   trialPrice: CloudPriceSchema.optional().catch(undefined),
+  /**
+   * The apps show their sign-in before anything else while nobody is signed in (first launch, after signing out).
+   * Absent or false: as before (a backend from before, or the switch off).
+   */
+  requireSignIn: z.boolean().optional().catch(undefined),
 });
 export type CloudCatalog = z.infer<typeof CloudCatalogSchema>;
 /**
@@ -596,10 +644,23 @@ export const CloudDesktopLinkSchema = z.object({
 });
 export type CloudDesktopLink = z.infer<typeof CloudDesktopLinkSchema>;
 
-/** what the backend keeps of a notice: the bot's name and the kind, never text (§5.8 item 8) */
+/**
+ * what the backend keeps of a notice: the bot's name and the kind, never text (§5.8 item 8). `owners`: whose private
+ * bots it is about, as `Bot.memberId` names them (`''`: the computer's own account's; none: everyone's), which the
+ * backend gives each reader their notices by. Absent from a computer on an older version, and in what a reader gets.
+ */
 export const CloudNoticeKind = z.enum(['done', 'failed', 'needs-you']);
-export const CloudNoticeSchema = z.object({ seq: z.number().int().positive(), at: Ms, bot: z.string().max(80), kind: CloudNoticeKind, threadId: z.string().optional() });
+export const CloudNoticeSchema = z.object({ seq: z.number().int().positive(), at: Ms, bot: z.string().max(80), kind: CloudNoticeKind, threadId: z.string().optional(), owners: z.array(z.string()).optional().catch(undefined) });
 export type CloudNotice = z.infer<typeof CloudNoticeSchema>;
+/**
+ * A notice of a cloud the core follows for itself (the account's brain, a shared plan's or team's), as it was said there:
+ * `computer` names that cloud (`cloud`, `cloud:<team>`). The window marks that cloud by it while another is on screen.
+ */
+export const CloudSaidSchema = z.object({
+  computer: z.string(), id: z.string(), title: z.string(), body: z.string(), level: z.enum(['info', 'success', 'warning', 'error']),
+  kind: z.enum(['question', 'approval']).optional(), threadId: z.string().optional(), groupId: z.string().optional(),
+});
+export type CloudSaid = z.infer<typeof CloudSaidSchema>;
 /** `GET /v1/computer/notices?after=<seq>` */
 export const CloudNoticesSchema = z.object({ seq: z.number().int().nonnegative(), items: z.array(CloudNoticeSchema) });
 export type CloudNotices = z.infer<typeof CloudNoticesSchema>;
@@ -710,8 +771,12 @@ export type CloudServerClaim = z.infer<typeof CloudServerClaimSchema>;
  */
 export const CloudServerClaimState = z.enum(['waiting', 'found', 'done', 'expired']);
 export type CloudServerClaimState = z.infer<typeof CloudServerClaimState>;
+/** a relay the account service names in place of AppuBot Connect's own */
+const RelayUrl = z.string().regex(/^wss?:\/\/[^\s/]+$/);
 export const CloudServerClaimStatusSchema = z.object({
   state: CloudServerClaimState,
+  /** while it waits: when the code runs out, once that is later than the claim said (the server is downloading) */
+  expiresAt: Ms.optional(),
   server: z.object({ id: z.string(), hostName: z.string(), specs: CloudServerSpecsSchema, check: z.string() }).optional(),
 });
 export type CloudServerClaimStatus = z.infer<typeof CloudServerClaimStatusSchema>;
@@ -741,6 +806,7 @@ export type CloudServerRedeemRequest = z.infer<typeof CloudServerRedeemRequestSc
 export const CloudServerRedeemResponseSchema = z.object({
   computerId: z.string(), ownerId: z.string(), backendToken: z.string(), backendUrl: z.string().url(),
   grantKeys: z.array(PublicKey).min(1).max(8), check: z.string(),
+  relay: RelayUrl.optional(),
 });
 export type CloudServerRedeemResponse = z.infer<typeof CloudServerRedeemResponseSchema>;
 /**
@@ -751,6 +817,7 @@ export type CloudServerRedeemResponse = z.infer<typeof CloudServerRedeemResponse
 export const CloudServerGrantSchema = z.object({
   grant: z.string().min(1).max(PAIR_GRANT_MAX), room: z.string().regex(ROOM_ID_RE), key: z.string(), hostName: z.string(),
   role: z.enum(['owner', 'full']), expiresAt: Ms,
+  relay: RelayUrl.optional(),
 });
 export type CloudServerGrant = z.infer<typeof CloudServerGrantSchema>;
 
@@ -842,7 +909,8 @@ export const CloudComputerRenameRequestSchema = z.object({ name: z.string().trim
 export const CloudOverviewSchema = z.object({
   account: CloudAccountSchema,
   computer: CloudComputerSchema,
-  teams: z.array(z.object({ team: CloudTeamSchema, computer: CloudComputerSchema.optional() })),
+  /** `brain`: the plan's bots run in the cloud itself, and this person may open them there (`POST /v1/brain/ticket` with its id). Absent: not */
+  teams: z.array(z.object({ team: CloudTeamSchema, computer: CloudComputerSchema.optional(), brain: z.boolean().optional().catch(undefined) })),
   failedTeams: z.array(z.string()).optional(),
   /**
    * The person's computers beyond their first (`computer` above stays the first). Absent from a backend from before
@@ -858,6 +926,8 @@ export const CloudOverviewSchema = z.object({
    * team routes with their account id. Absent from a backend from before it.
    */
   workspace: z.lazy(() => CloudTeamSchema).optional().catch(undefined),
+  /** the cloud brain is on for this account (protocol `brain.ts`): only then do apps call `/v1/brain`. Absent: off */
+  brain: z.boolean().optional().catch(undefined),
 });
 export type CloudOverview = z.infer<typeof CloudOverviewSchema>;
 
@@ -1080,9 +1150,10 @@ export const CloudAccountViewSchema = z.object({
   signingIn: z.boolean().optional(),
   /**
    * The teams this person is in, each with its shared computer as last read and whether this Mac is paired to it
-   * (the switcher shows This Mac / My cloud / each team by name). Absent from a core from before teams.
+   * (the switcher shows This Mac / My cloud / each team by name). `brain`: its bots run in the cloud itself, opened
+   * there with no pairing (`CloudOverview.teams`). Absent from a core from before teams.
    */
-  teams: z.array(z.object({ team: CloudTeamSchema, computer: CloudComputerSchema.optional(), paired: z.boolean() })).optional(),
+  teams: z.array(z.object({ team: CloudTeamSchema, computer: CloudComputerSchema.optional(), paired: z.boolean(), brain: z.boolean().optional().catch(undefined) })).optional(),
   /**
    * The person's computers beyond their first (`computer` above), each as last read and whether this Mac is paired
    * to it. Absent from a core from before more computers, and where the backend lists none.
@@ -1092,6 +1163,13 @@ export const CloudAccountViewSchema = z.object({
   servers: CloudServerSlotsSchema.optional().catch(undefined),
   /** the people on the person's own plan (`CloudOverview.workspace`, as last read); absent while nobody else is on it */
   workspace: CloudTeamSchema.optional().catch(undefined),
+  /** the cloud brain is on for this account (`CloudOverview.brain`, as last read): the window then talks to it (`brain.*`) */
+  brain: z.boolean().optional().catch(undefined),
+  /**
+   * The brain answers the computer's own protocol for this account (its gateway at `/v1/brain/gw` said so): the window
+   * reaches it with the gateway client it uses for a computer, in place of `brain.*`. Absent: not (yet).
+   */
+  brainWire: z.boolean().optional().catch(undefined),
 });
 export type CloudAccountView = z.infer<typeof CloudAccountViewSchema>;
 export type CloudTeamView = NonNullable<CloudAccountView['teams']>[number];
@@ -1122,6 +1200,7 @@ export const CloudServerConnectionSchema = z.object({
   computer: z.string(),
   room: z.string().regex(ROOM_ID_RE), key: z.string(), token: z.string(), deviceId: z.string(), hostName: z.string(),
   role: z.enum(['owner', 'full']), pairedAt: Ms,
+  relay: RelayUrl.optional(),
 });
 export type CloudServerConnection = z.infer<typeof CloudServerConnectionSchema>;
 
@@ -1148,6 +1227,8 @@ export const CloudGatewayMethods = {
   /** the deep link came back (`appubot://cloud/signed-in?code&state`); main calls this itself */
   'cloudAccount.finishSignIn': { params: z.object({ code: z.string(), state: z.string() }), result: CloudAccountViewSchema },
   'cloudAccount.signOut': { params: z.object({}), result: ok },
+  /** the account deleted for good (`POST /v1/account/delete`), then signed out here; only where the account says `canDelete` */
+  'cloudAccount.deleteAccount': { params: z.object({}), result: ok },
   /** a Dodo checkout link for a plan (a Work plan with its `members`), opened in the browser */
   'cloudAccount.checkout': { params: CloudCheckoutRequestSchema, result: CloudCheckoutResponseSchema },
   /**
@@ -1200,6 +1281,9 @@ export const CloudGatewayMethods = {
   'cloudAccount.start': { params: z.object(Target), result: CloudComputerSchema },
   'cloudAccount.notices': { params: z.object({ after: z.number().int().nonnegative(), ...Target }), result: CloudNoticesSchema },
   'cloudAccount.accessLog': { params: z.object(Target), result: CloudAccessLogSchema },
+  /** the account's Usage Credits (`credits.ts`), and their history newest first; null: it has none to show */
+  'cloudAccount.credits': { params: z.object({}), result: CreditsSchema.nullable() },
+  'cloudAccount.creditsHistory': { params: z.object({ cursor: z.string().max(200).optional() }), result: CreditsHistorySchema },
   /** wakes a live computer for "Download my bots"; refused on hold or after the plan ended (`on_hold` / `export_only`) */
   'cloudAccount.exportStart': { params: z.object(Target), result: CloudComputerSchema },
   /** the computer's saved copies, newest first (owners; a team's admins) */
@@ -1246,8 +1330,8 @@ export const CloudGatewayMethods = {
 export const CloudGatewayEvents = {
   /** the view changed (a poll, a sign-in, a checkout landing) */
   'cloudAccount.updated': CloudAccountViewSchema,
-  /** a cloud notice while the window is hidden (§5.8 item 8): the Mac raises an OS notification */
-  'cloudAccount.notice': CloudNoticeSchema,
+  /** a cloud notice (§5.8 item 8): the Mac raises an OS notification while the window is hidden */
+  'cloudAccount.notice': z.union([CloudSaidSchema, CloudNoticeSchema]),
 } as const;
 
 // ---------------------------------------------------------------------------------------------------------------

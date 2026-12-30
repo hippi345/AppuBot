@@ -1,7 +1,9 @@
 /**
  * Settings' safety checks: a shorter keep of chat files is asked about first, a removed theme goes back where it was,
- * and a page that stops applying gives way to General (an account page only once the account has been read).
+ * a page that stops applying gives way to General, and the popup dims the whole window.
  */
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { Palette } from '@appubot/theme';
 import type { SettingsSection } from '../../lib/store';
@@ -34,13 +36,18 @@ describe('a removed theme put back', () => {
 describe('a Settings page that stops applying', () => {
   const only = (...ids: SettingsSection[]) => (id: SettingsSection) => ids.includes(id);
   it('gives way once it is hidden', () => {
-    expect(pageGone('team', only('general'), true)).toBe(true);
-    expect(pageGone('transfer', only('general'), false)).toBe(true);
-    expect(pageGone('team', only('general', 'team'), true)).toBe(false);
-    expect(pageGone(null, only(), true)).toBe(false);
+    expect(pageGone('voice', only('general'))).toBe(true);
+    expect(pageGone('account', only('general'))).toBe(true);
+    expect(pageGone('account', only('general', 'account'))).toBe(false);
+    expect(pageGone('general', only('general'))).toBe(false);
+    expect(pageGone(null, only())).toBe(false);
   });
-  it('waits for the account to be read before leaving an account page', () => {
-    expect(pageGone('team', only('general'), false)).toBe(false);
-    expect(pageGone('billing', only('general'), false)).toBe(false);
+});
+
+describe('Settings over the app', () => {
+  it('dims the whole window, the rail with it', () => {
+    const layer = /<div data-leave-root=""([^>]*)>/.exec(readFileSync(join(__dirname, 'SettingsView.tsx'), 'utf8'))?.[1] ?? '';
+    expect(layer).toMatch(/className="settings-layer fixed inset-0 /);
+    expect(layer).not.toContain('style=');
   });
 });

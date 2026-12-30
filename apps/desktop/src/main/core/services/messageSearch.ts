@@ -19,7 +19,7 @@ import { loadSqlite } from './usageSqlite';
 import { errMsg, RpcError } from '../util';
 
 /** bumped when the tables or what goes in them change: an index of another version is dropped and built again */
-const VERSION = '4';
+const VERSION = '5';
 /** the background pass starts this long after launch, so it stays out of the app's start */
 const START_DELAY_MS = 20_000;
 /** new messages go in this long after they're written (a burst of them in one write) */
@@ -56,11 +56,13 @@ export function parseSnippet(marked: string): { snippet: string; ranges: { start
   return { snippet, ranges };
 }
 
+/** whether the person who asks may read a chat (a computer several people use): the Library shows them only those */
+export type SeesChat = (t: Thread) => boolean;
 const searchable = (t: Pick<Thread, 'source'> | undefined): t is Thread => !!t && t.source !== 'group';
 
 /**
- * A file a message carries, as the Library keeps it: `fileId` when the computer keeps it as a file, `link` for a file
- * on the web the message links to. `k`: which of its part's links (0 for a part's own file).
+ * A file a message carries, as the Library keeps it: `fileId` when the computer keeps it as a file. `k`: 0, the part's
+ * own file (item keys keep room for more than one).
  */
 export interface SharedPart {
   n: number;
@@ -72,53 +74,18 @@ export interface SharedPart {
   fileId?: string;
   file?: FileAttachment;
   picture?: { mimeType: string };
-  link?: { url: string; name: string };
-}
-
-/** a link's file kind by the ending of its path: only these count as files a message shares */
-const LINK_KINDS: Record<string, LibraryKind> = Object.fromEntries([
-  ...['png', 'jpg', 'jpeg', 'gif', 'webp', 'avif', 'heic'].map((e) => [e, 'image']),
-  ...['mp4', 'mov', 'm4v', 'webm'].map((e) => [e, 'video']),
-  ...['mp3', 'm4a', 'wav', 'ogg', 'oga', 'opus', 'flac', 'aac'].map((e) => [e, 'audio']),
-  ...['pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'csv', 'tsv', 'rtf', 'odt', 'ods', 'odp', 'key', 'pages', 'numbers', 'epub', 'zip', 'txt', 'md', 'json'].map((e) => [e, 'file']),
-] as [string, LibraryKind][]);
-/** links a part shares, at most */
-const LINKS_MAX = 20;
-/** `[label](url)`, `![alt](url)`, or a bare address */
-const LINK = /!?\[([^\]\n]*)\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<>()\]"'`]+)/g;
-
-/** The files a text links to (a PDF, a picture, a clip on the web), each once, with its label or its file name. */
-export function linkedFiles(text: string): { url: string; name: string; kind: LibraryKind }[] {
-  const out: { url: string; name: string; kind: LibraryKind }[] = [];
-  const seen = new Set<string>();
-  for (const m of text.matchAll(LINK)) {
-    const raw = (m[2] ?? m[3] ?? '').replace(/[.,;:!?]+$/, '');
-    let u: URL;
-    try { u = new URL(raw); } catch { continue; }
-    if (u.protocol !== 'https:' && u.protocol !== 'http:') continue;
-    const file = u.pathname.split('/').pop() ?? '';
-    const kind = LINK_KINDS[/\.([a-z0-9]{1,8})$/i.exec(file)?.[1]?.toLowerCase() ?? ''];
-    if (!kind || seen.has(u.href)) continue;
-    seen.add(u.href);
-    let name = file;
-    try { name = decodeURIComponent(file); } catch { /* as it is */ }
-    const label = m[1]?.trim();
-    out.push({ url: u.href, name: label && !/^https?:/i.test(label) ? label : name, kind });
-    if (out.length >= LINKS_MAX) break;
-  }
-  return out;
 }
 
 const FILE_URL = /^\/files\/([^/?#]+)/;
-const libraryKind = (f: Pick<FileAttachment, 'name' | 'mimeType'>): LibraryKind => {
-  const k = fileKind(f);
-  return k === 'page' ? 'file' : k;
-};
+/** a voice note sent as a file: a recording's `voice-<time>.webm`, Telegram's `voice-<id>.ogg`, iMessage's `voice.caf` */
+const VOICE_NAME = /^voice(?:[-_ .]|$)/i;
+const isVoiceNote = (f: Pick<FileAttachment, 'name' | 'mimeType'>): boolean =>
+  VOICE_NAME.test(f.name) && libraryType({ kind: 'file', name: f.name, mimeType: f.mimeType }) === 'media';
 
 /**
- * The pictures, clips and files in a message: its attachments, its pictures (kept as a file, `/files/<id>`, or in the
- * message itself), the person's voice messages, and the files its words link to on the web (a PDF, a picture). A
- * read-aloud reply, a bot's page, and what tools read along the way (search results, screenshots) are not shared files.
+ * The files shared in a message: its attachments (sent or made in the chat) and its pictures (kept as a file,
+ * `/files/<id>`, or in the message itself). Not files: voice messages and voice notes, a read-aloud reply, a bot's
+ * page (drawn in the chat, or an HTML file), addresses on the web its words link to, and what tools read along the way.
  */
 export function sharedParts(m: Message): SharedPart[] {
   const out: SharedPart[] = [];
@@ -129,17 +96,13 @@ export function sharedParts(m: Message): SharedPart[] {
   };
   m.parts.forEach((p, n) => {
     if (p.type === 'file') {
-      const kind = libraryKind(p.file);
+      const kind = fileKind(p.file);
+      if (kind === 'page' || isVoiceNote(p.file)) return;
       out.push({ n, k: 0, kind, type: libraryType({ kind, name: p.file.name, mimeType: p.file.mimeType }), words: words(p.file.name, p.file.caption), fileId: p.file.id, file: p.file });
-    } else if (p.type === 'voice' && p.kind === 'recording') out.push({ n, k: 0, kind: 'audio', type: 'media', words: words(p.file.name), fileId: p.file.id, file: p.file });
-    else if (p.type === 'image') {
+    } else if (p.type === 'image') {
       const id = p.url ? FILE_URL.exec(p.url)?.[1] : undefined;
       if (id) out.push({ n, k: 0, kind: 'image', type: 'image', words: words(), fileId: id, picture: { mimeType: p.mimeType } });
       else if (!p.url && p.data) out.push({ n, k: 0, kind: 'image', type: 'image', words: words(), picture: { mimeType: p.mimeType } });
-    } else if (p.type === 'text') {
-      linkedFiles(p.text).forEach((l, i) => out.push({
-        n, k: i + 1, kind: l.kind, type: libraryType({ kind: l.kind, name: new URL(l.url).pathname }), words: words(l.name, l.url), link: { url: l.url, name: l.name },
-      }));
     }
   });
   return out;
@@ -151,7 +114,7 @@ const cursorOf = (at: number, id: number): string => `${at}.${id}`;
 const KEY_SQL = "(mid || ':' || n || CASE WHEN k > 0 THEN ':' || k ELSE '' END)";
 const keyOf = (r: Record<string, unknown>): string => (Number(r.k) ? `${r.mid}:${r.n}:${r.k}` : `${r.mid}:${r.n}`);
 /** a part as kept in a row */
-type RowPart = { file?: FileAttachment; fileId?: string; picture?: { mimeType: string }; link?: { url: string; name: string } };
+type RowPart = { file?: FileAttachment; fileId?: string; picture?: { mimeType: string } };
 function parseCursor(c: string | undefined): { at: number; id: number } | null {
   const m = c ? /^(\d+)\.(\d+)$/.exec(c) : null;
   return m ? { at: Number(m[1]), id: Number(m[2]) } : null;
@@ -239,7 +202,7 @@ export class MessageSearchService {
     if (body) this.put!.run(m.id, t.id, t.botId, m.role, m.createdAt, body);
     const mine = m.role === 'user' && m.via !== 'bot' ? 1 : 0;
     for (const p of sharedParts(m)) {
-      const part = JSON.stringify(p.file ? { file: p.file } : p.link ? { link: p.link } : { fileId: p.fileId, picture: p.picture });
+      const part = JSON.stringify(p.file ? { file: p.file } : { fileId: p.fileId, picture: p.picture });
       this.putShared!.run(m.id, p.n, p.k, t.id, t.botId, mine, p.kind, p.type, p.file?.id ?? p.fileId ?? '', m.createdAt, p.words, part);
     }
   }
@@ -381,7 +344,7 @@ export class MessageSearchService {
    * page ended, leaving out a deleted chat's and any file the computer no longer keeps (cleared in Storage). The first
    * page also counts what the other filters match, by type, for the type chips.
    */
-  library(q: LibraryFilter): { items: LibraryItem[]; cursor?: string; indexing: boolean; counts?: Partial<Record<LibraryType, number>> } {
+  library(q: LibraryFilter, sees?: SeesChat): { items: LibraryItem[]; cursor?: string; indexing: boolean; counts?: Partial<Record<LibraryType, number>> } {
     const db = this.open();
     if (!db) return { items: [], indexing: false };
     // asked before the background pass started (it waits a while after launch): it starts now
@@ -422,7 +385,7 @@ export class MessageSearchService {
       args.push(placedKeys());
     }
     const files = this.shownFiles();
-    const counts = q.cursor ? undefined : this.counts(db, where, args, files);
+    const counts = q.cursor ? undefined : this.counts(db, where, args, files, sees);
     if (q.types?.length) { where.push(`type IN (${q.types.map(() => '?').join(', ')})`); args.push(...q.types); }
     const page = db.prepare(`
       SELECT id, mid, n, k, thread, bot, mine, kind, at, part FROM shared
@@ -434,7 +397,7 @@ export class MessageSearchService {
       const rows = page.all(from.at, from.at, from.id, ...args, SHARED_BATCH);
       for (const r of rows) {
         from = { at: Number(r.at), id: Number(r.id) };
-        const item = this.itemOf(r, files, folders.placed, wf);
+        const item = this.itemOf(r, files, folders.placed, wf, sees);
         if (!item) continue;
         items.push(item);
         if (items.length >= q.limit) return { items, cursor: cursorOf(from.at, from.id), indexing: this.indexing, ...(counts ? { counts } : {}) };
@@ -444,9 +407,9 @@ export class MessageSearchService {
   }
 
   /** a row as the Library shows it; null for a gone chat's, or a file the computer no longer keeps */
-  private itemOf(r: Record<string, unknown>, files: Map<string, FileRecord>, placed: Map<string, string>, wf: Map<string, { id: string; name: string }>): LibraryItem | null {
+  private itemOf(r: Record<string, unknown>, files: Map<string, FileRecord>, placed: Map<string, string>, wf: Map<string, { id: string; name: string }>, sees?: SeesChat): LibraryItem | null {
     const t = this.ctx.store.threads.get(String(r.thread));
-    if (!searchable(t)) return null;
+    if (!searchable(t) || (sees && !sees(t))) return null;
     const part = JSON.parse(String(r.part)) as RowPart;
     const fileId = part.file?.id ?? part.fileId;
     const rec = fileId ? files.get(fileId) : undefined;
@@ -456,7 +419,7 @@ export class MessageSearchService {
     return {
       key, threadId: t.id, botId: t.botId, messageId: String(r.mid), part: Number(r.n),
       from: r.mine ? 'you' : 'bot', kind: String(r.kind) as LibraryKind, createdAt: Number(r.at),
-      ...(rec ? { file: this.ctx.s.files.toAttachment(rec) } : part.link ? { link: part.link } : { picture: part.picture ?? { mimeType: 'image/png' } }),
+      ...(rec ? { file: this.ctx.s.files.toAttachment(rec) } : { picture: part.picture ?? { mimeType: 'image/png' } }),
       ...(folderId ? { folderId } : {}),
       ...(wf.has(t.id) ? { workflow: wf.get(t.id)! } : {}),
     };
@@ -541,7 +504,7 @@ export class MessageSearchService {
   }
 
   /** each row the filters match that a page would show (a removed file's and a gone chat's are left out, as there) */
-  private eachShown(db: DatabaseSync, cols: string, where: string[], args: (string | number)[], files: Map<string, unknown>, fn: (r: Record<string, unknown>) => void): void {
+  private eachShown(db: DatabaseSync, cols: string, where: string[], args: (string | number)[], files: Map<string, unknown>, fn: (r: Record<string, unknown>) => void, sees?: SeesChat): void {
     const rows = db.prepare(`SELECT ${cols}, file, thread FROM shared ${where.length ? `WHERE ${where.join(' AND ')}` : ''}`).all(...args);
     const live = new Map<string, boolean>();
     for (const r of rows) {
@@ -549,18 +512,18 @@ export class MessageSearchService {
       if (file && !files.has(file)) continue;
       const thread = String(r.thread);
       let ok = live.get(thread);
-      if (ok === undefined) live.set(thread, ok = searchable(this.ctx.store.threads.get(thread)));
+      if (ok === undefined) { const t = this.ctx.store.threads.get(thread); live.set(thread, ok = searchable(t) && (!sees || sees(t))); }
       if (ok) fn(r);
     }
   }
 
   /** what the filters match, by type */
-  private counts(db: DatabaseSync, where: string[], args: (string | number)[], files: Map<string, unknown>): Partial<Record<LibraryType, number>> {
+  private counts(db: DatabaseSync, where: string[], args: (string | number)[], files: Map<string, unknown>, sees?: SeesChat): Partial<Record<LibraryType, number>> {
     const out: Partial<Record<LibraryType, number>> = {};
     this.eachShown(db, 'type', where, args, files, (r) => {
       const type = String(r.type) as LibraryType;
       out[type] = (out[type] ?? 0) + 1;
-    });
+    }, sees);
     return out;
   }
 
@@ -568,7 +531,7 @@ export class MessageSearchService {
    * The Library's places (`files.libraryPlaces`): every file, the recent ones, each bot's (with its newest), the bots'
    * files in no folder, and each workflow's outputs (when there are any). A workflow's output counts as a bot's only in one of its folders.
    */
-  libraryPlaces(recentSince: number): { total: number; recent: number; bots: { botId: string; count: number; latest: number }[]; unsorted: number; workflows?: { workflowId: string; name: string; count: number }[] } {
+  libraryPlaces(recentSince: number, sees?: SeesChat): { total: number; recent: number; bots: { botId: string; count: number; latest: number }[]; unsorted: number; workflows?: { workflowId: string; name: string; count: number }[] } {
     const db = this.open();
     if (!db) return { total: 0, recent: 0, bots: [], unsorted: 0 };
     if (!this.passDone) void this.indexAll();
@@ -599,7 +562,7 @@ export class MessageSearchService {
       b.count++;
       b.latest = Math.max(b.latest, at);
       bots.set(id, b);
-    });
+    }, sees);
     return { total, recent, bots: [...bots.values()].sort((a, b) => b.latest - a.latest), unsorted, ...(workflows.size ? { workflows: [...workflows.values()] } : {}) };
   }
 
@@ -616,6 +579,12 @@ export class MessageSearchService {
       if (p?.type === 'image' && p.data) return { mimeType: p.mimeType, data: p.data };
     }
     throw new RpcError('not_found', 'Picture not found');
+  }
+
+  /** the chat a message's picture is in (`picture`) */
+  threadOfPicture(messageId: string, n: number): string | undefined {
+    const row = this.open()?.prepare('SELECT thread FROM shared WHERE mid = ? AND n = ? AND k = 0').get(messageId, n);
+    return row ? String(row.thread) : undefined;
   }
 
   shutdown(): void {

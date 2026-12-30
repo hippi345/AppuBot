@@ -10,11 +10,12 @@
  * no React.
  *
  * A card, as the site draws it: its name and badge, the price, the button, one big figure (how much AI it gives next
- * to the first plan of its row, `AI_TIMES`), "Everything in Pro, and:", then its rows in groups under small headings.
+ * to the first plan of its row, `AI_TIMES`, or its Usage Credits a month where the catalog says them, `gives`), "Everything in Pro, and:", then its rows in groups under small headings.
  */
-import type { CloudCatalog, CloudInterval, CloudPlanId, CloudPrice, CloudShape, CloudWorkCatalogPlan } from '@appubot/protocol';
-import { CLOUD_CREDIT_BOOST, CLOUD_INCLUDED_MEMBERS, CLOUD_SEATS_MAX, CLOUD_TEAM_MEMBERS, cloudCreditIncludedUsd, cloudPlanSeats } from '@appubot/protocol';
-import { fitsMembers, moneyText, upToMembersText, workPrice, YEARLY_SAVING } from './cloud';
+import type { CloudCatalog, CloudInterval, CloudPlanGives, CloudPrice, CloudShape, CloudWorkCatalogPlan } from '@appubot/protocol';
+import { CloudPlanId, CLOUD_CREDIT_BOOST, CLOUD_INCLUDED_MEMBERS, CLOUD_SEATS_MAX, CLOUD_TEAM_MEMBERS, cloudCreditIncludedUsd, cloudPlanSeats } from '@appubot/protocol';
+import { fitsMembers, groupThousands, moneyText, planStorageGb, upToMembersText, workPrice, YEARLY_SAVING } from './cloud';
+import { joinList } from './format';
 import { t, tn } from './i18n';
 import { PROVIDER_MARKS } from './providers';
 
@@ -51,8 +52,10 @@ export interface PaywallCard {
   off: boolean;
   /** what its (disabled) button says while `off`: "Up to 5 members" */
   offText?: string;
-  /** the big figure: how much AI it gives next to the first plan of its row ("2.5×"; absent on a plan no longer offered) */
+  /** the big figure: how much AI it gives next to the first plan of its row ("2.5×"; absent on a plan no longer offered), or its Usage Credits ("500") */
   stat?: string;
+  /** the small line under the figure ("Usage Credits a month") */
+  statSub?: string;
   /** "Everything in Starter, and:" (absent on the first Work card) */
   after?: string;
   /** what the computer is and what the plan gives, as the website's cards say it */
@@ -72,6 +75,9 @@ export const paywallIntervalLabel = (interval: CloudInterval): string => t(`shar
 export const paywallBadge = (which: 'mostPopular' | 'bestValue' | 'currentPlan'): string => t(`shared.paywall.badge.${which}`);
 export const creditBonusNote = (): string => t('shared.paywall.creditBonusNote');
 export const ownPlansLine = (): string => t('shared.paywall.ownPlans');
+/** `ownPlansLine` where bots work in AppuBot Cloud: the plans they can use there */
+export const ownPlansCloudLine = (): string => t('shared.paywall.ownPlansCloud');
+const ownPlansCloudUseLine = (): string => t('shared.paywall.ownPlansCloudUse');
 export const ownPlansUseLine = (): string => t('shared.paywall.ownPlansUse');
 
 /** under the cards, said once (the site's `CREDIT_BONUS_NOTE`): the included AI can change, and how */
@@ -96,18 +102,37 @@ export const creditRowText = (monthlyUsd: number, shared = false, boost = CLOUD_
   t(shared ? 'shared.paywall.creditRowShared' : 'shared.paywall.creditRow', { amount: cloudCreditIncludedUsd(monthlyUsd, boost) });
 
 // ---------------------------------------------------------------------------------------------------------------
-// The free trial (2026-11-12): a first plan, any plan, starts with a few days free. A card is taken at checkout, the
-// first charge comes when the trial ends, and cancelling before then costs nothing. Every surface words it from here.
+// The free trial (2026-11-12): a first plan starts with a few days free. A card is taken at checkout, the first charge
+// comes when the trial ends, and cancelling before then costs nothing. Every surface words it from here.
 // Since 2026-11-19 the backend may charge for those days (`CloudCatalog.trialPrice`, $1: a card that can't pay never
 // starts a trial). Every wording below takes that price as its last argument ("$1") and says "free" only without it.
+// Since 2026-12-19 only some plans have it (`CloudCatalog.trialPlans`: Starter and Pro); the others are paid in full
+// from the first day. A trial plan's card leads with what the trial costs: "$1 for 3 days, then $19/mo".
+
+/** whether a first plan on `plan` starts with the trial: one of the catalog's `trialPlans` (absent: every plan) */
+export function planHasTrial(catalog: Pick<CloudCatalog, 'trialPlans'> | null | undefined, plan: string): boolean {
+  const plans = catalog?.trialPlans;
+  return !plans || plans.includes(plan);
+}
 
 /**
  * The days of free trial this viewer's first plan starts with: a signed-in person's own (`CloudAccount.trialDays`,
  * 0 once they have had a plan), else what the catalog offers a newcomer. 0: no trial, the buttons read as before.
+ * `plan`: on that plan only (0 on a plan without the trial, `planHasTrial`).
  */
-export function trialDaysOf(catalog: Pick<CloudCatalog, 'trialDays'> | null | undefined, account?: { trialDays?: number | undefined } | null): number {
+export function trialDaysOf(catalog: Pick<CloudCatalog, 'trialDays' | 'trialPlans'> | null | undefined, account?: { trialDays?: number | undefined } | null, plan?: string): number {
+  if (plan !== undefined && !planHasTrial(catalog, plan)) return 0;
   const days = account ? account.trialDays : catalog?.trialDays;
   return typeof days === 'number' && days > 0 ? Math.round(days) : 0;
+}
+/**
+ * The names of the plans on sale that start with the trial, when that isn't every one of them (the note under the
+ * cards names them); null: every plan on sale has it.
+ */
+export function trialPlanNames(catalog: Pick<CloudCatalog, 'plans' | 'trialPlans'> | null | undefined): string[] | null {
+  const sold = (catalog?.plans ?? []).filter((p) => !RETIRED_PLANS.includes(p.id) && (p.monthly || p.yearly));
+  const named = sold.filter((p) => planHasTrial(catalog, p.id)).map((p) => p.name);
+  return named.length === sold.length ? null : named;
 }
 /** what the trial's days cost, as the catalog says it ("$1"), or undefined while they are free */
 export function trialPriceOf(catalog: Pick<CloudCatalog, 'trialPrice'> | null | undefined): string | undefined {
@@ -126,10 +151,33 @@ export const trialTry = (days: number, cost?: string): string => (cost ? tn('sha
 export const trialFree = (days: number, cost?: string): string => (cost ? tn('shared.paywall.trialFreeCost', days, { cost }) : tn('shared.paywall.trialFree', days));
 /** the line under a price: "3 days free, then $49 / month" / "3 days for $1, then $49 / month" */
 export const trialThen = (days: number, price: string, per: string, cost?: string): string => t('shared.paywall.trialThen', { trial: trialFree(days, cost), price, per });
-/** under the cards, said once */
-export const trialNote = (days: number, cost?: string): string => (cost
-  ? t('shared.paywall.trialNoteCost', { trial: trialFree(days, cost), cost })
-  : t('shared.paywall.trialNote', { trial: trialFree(days) }));
+/** under the cards, said once; `plans`: the names of the plans that have the trial, when not every one does (`trialPlanNames`) */
+export const trialNote = (days: number, cost?: string, plans?: readonly string[] | null): string => {
+  if (plans?.length) {
+    const named = joinList([...plans]);
+    return cost ? t('shared.paywall.trialNoteCostPlans', { plans: named, trial: trialFree(days, cost), cost }) : t('shared.paywall.trialNotePlans', { plans: named, trial: trialFree(days) });
+  }
+  return cost ? t('shared.paywall.trialNoteCost', { trial: trialFree(days, cost), cost }) : t('shared.paywall.trialNote', { trial: trialFree(days) });
+};
+/** a trial plan's button: "Start for $1" */
+export const startFor = (cost: string): string => t('shared.paywall.startFor', { cost });
+/** a price as a trial's line says it: "$19/mo", "$190/yr" */
+export const perShort = (price: string, interval: CloudInterval): string => t(`shared.paywall.perShort.${interval}`, { price });
+
+/**
+ * A trial plan's price line: what the trial costs, big ("$1"), then the rest in small type around the plan's own
+ * price, which is drawn a little stronger: `before` + `then` + `after` = "for 3 days, then " + "$19/mo" + "".
+ */
+export interface TrialPriceLine { cost: string; before: string; then: string; after: string }
+export function trialPriceLine(days: number, cost: string, price: string, interval: CloudInterval): TrialPriceLine {
+  const mark = '\u0000';
+  const text = tn('shared.paywall.trialLead', days, { price: mark });
+  const at = text.indexOf(mark);
+  const then = perShort(price, interval);
+  return at < 0 ? { cost, before: `${text} `, then, after: '' } : { cost, before: text.slice(0, at), then, after: text.slice(at + mark.length) };
+}
+/** the whole line as one sentence, for a screen reader or a plain-text surface: "$1 for 3 days, then $19/mo" */
+export const trialPriceText = (l: TrialPriceLine): string => `${l.cost} ${l.before}${l.then}${l.after}`.trim();
 /** a plan on its trial, on its card: "Free trial", or "Trial" where the trial's days are paid for */
 export const trialBadge = (cost?: string): string => (cost ? t('shared.paywall.badge.trial') : t('shared.paywall.badge.freeTrial'));
 /** a card's sub-line while a trial is offered: "3 days free, then billed monthly" */
@@ -146,11 +194,31 @@ export const planBotsAtOnce = (id: CloudPlanId): string => (AT_ONCE[id] ? t(`sha
 /** "Unlimited bots, about 8 working at once" (a team's: "…, shared by the team") */
 const botsRow = (id: CloudPlanId, team = false): PlanRow[] => AT_ONCE[id] ? [{ icon: 'bolt', text: t(team ? 'shared.plan.botsTeam' : 'shared.plan.bots', { atOnce: planBotsAtOnce(id) }) }] : [];
 /** the computer's rows, RAM first; the first card of a row adds what every cloud computer does */
-const computerRows = (s: CloudShape, first: boolean): PlanRow[] => [
+const computerRows = (s: CloudShape, first: boolean, quotaBytes?: number): PlanRow[] => [
   { icon: 'chip', text: t('shared.plan.memoryCpu', { memory: s.memory, cpu: s.cpu }) },
-  { icon: 'storage', text: t('shared.plan.storage', { disk: s.disk }) },
+  { icon: 'storage', text: t('shared.plan.storage', { disk: planStorageGb(s, quotaBytes) }) },
   ...(first ? [{ icon: 'moonSleep' as const, text: t('shared.plan.sleeps') }, { icon: 'infinity' as const, text: t('shared.plan.noHourLimits') }] : []),
 ];
+/**
+ * What a plan gives where its bots run in the cloud with computers on demand (the catalog's `gives`): its credits as the
+ * figure, then the files, the computers at once and what the credits pay for. The first card adds what every plan has.
+ * A plan with no credits (0) says nothing of them.
+ */
+const cloudCard = (g: CloudPlanGives, s: CloudShape, first: boolean, people: PlanRow[], quotaBytes?: number): Pick<PaywallCard, 'stat' | 'statSub' | 'groups'> => ({
+  ...(g.credits > 0 ? { stat: groupThousands(String(g.credits)), statSub: t('shared.plan.creditsMonth') } : {}),
+  groups: [
+    {
+      title: 'AppuBot Cloud',
+      rows: [
+        ...people,
+        { icon: 'storage', text: t('shared.plan.storage', { disk: planStorageGb(s, quotaBytes) }) },
+        { icon: 'chip', text: tn('shared.plan.computersAtOnce', g.computers) },
+        ...(first ? [{ icon: 'infinity' as const, text: t('shared.plan.noMessageLimits') }] : []),
+      ],
+    },
+    { title: t('shared.plan.group.ai'), rows: g.credits > 0 ? [{ icon: 'sparkle', text: t('shared.plan.creditsFor') }, { icon: 'key', text: ownPlansCloudLine() }] : [{ icon: 'key', text: ownPlansCloudUseLine() }] },
+  ],
+});
 /** "1 user" / "Up to 5 users": the people a plan's workspace takes, its owner included */
 export const planSeatsText = (seats: number): string => (seats <= 1 ? t('shared.plan.seatsOne') : t('shared.plan.seatsUpTo', { count: seats }));
 /** the line under the plans and its button: more people than any plan takes, or a server of one's own, is a conversation */
@@ -180,15 +248,16 @@ export function personalPaywall(catalog: CloudCatalog | null | undefined, interv
     const shown = p[interval]!;
     const popular = p.id === 'pro' && plans.length > 1;
     const stat = AI_TIMES[p.id];
+    const people = seats ? [{ icon: 'users' as const, text: planSeatsText(p.seats ?? cloudPlanSeats(p.id)) }] : [];
     return {
       id: p.id, name: p.name, price: shown.display, per: per(interval), ...priceLines(p.monthly, shown, interval),
       highlight: popular,
       ...(popular ? { badge: { text: paywallBadge('mostPopular'), tone: 'accent' as const } } : {}),
       off: false,
-      ...(stat ? { stat } : {}),
+      ...(stat && !p.gives ? { stat } : {}),
       after: afterText(plans[i - 1]?.name ?? FREE_CARD.name),
-      groups: [
-        { title: t('shared.plan.group.computer'), rows: [...(seats ? [{ icon: 'users' as const, text: planSeatsText(p.seats ?? cloudPlanSeats(p.id)) }] : []), ...computerRows(p.shape, i === 0)] },
+      ...(p.gives ? cloudCard(p.gives, p.shape, i === 0, people, p.storageQuotaBytes) : { groups: [
+        { title: t('shared.plan.group.computer'), rows: [...people, ...computerRows(p.shape, i === 0, p.storageQuotaBytes)] },
         {
           title: t('shared.plan.group.ai'),
           rows: [
@@ -197,7 +266,7 @@ export function personalPaywall(catalog: CloudCatalog | null | undefined, interv
             ...botsRow(p.id),
           ],
         },
-      ],
+      ] }),
     };
   });
 }
@@ -235,23 +304,24 @@ export function workPaywall(catalog: CloudCatalog | null | undefined, interval: 
     const monthly = workPrice(p, members, 'monthly');
     const stat = AI_TIMES[p.id];
     const before = plans[i - 1];
+    const card = p.gives ? cloudCard(p.gives, p.shape, !before, [], p.storageQuotaBytes) : null;
     return {
       id: p.id, name: p.name, price: shown.display, per: per(interval), ...priceLines(monthly, shown, interval),
       highlight: best, off,
       ...(off ? { offText: upToMembersText(p.maxMembers) } : {}),
       ...(best ? { badge: { text: paywallBadge('bestValue'), tone: 'accent' as const } } : {}),
-      ...(stat ? { stat } : {}),
+      ...(card ? (card.stat && card.statSub ? { stat: card.stat, statSub: card.statSub } : {}) : stat ? { stat } : {}),
       ...(before ? { after: afterText(before.name) } : {}),
       groups: [
-        { title: t('shared.plan.group.computer'), rows: computerRows(p.shape, !before) },
+        ...(card ? card.groups : [{ title: t('shared.plan.group.computer'), rows: computerRows(p.shape, !before) },
         {
           title: t('shared.plan.group.ai'),
           rows: [
             ...(monthly ? [{ icon: 'claude' as const, text: creditRowText(monthly.amount / 100, true, boost) }] : []),
-            { icon: 'key', text: ownPlansLine() },
+            { icon: 'key' as const, text: ownPlansLine() },
             ...botsRow(p.id, true),
           ],
-        },
+        }]),
         {
           title: t('shared.plan.group.team'),
           rows: [
@@ -310,6 +380,11 @@ export interface CurrentPlan { plan: CloudPlanId; interval: CloudInterval; seats
 export interface PaywallCell extends PaywallCard {
   /** this person's plan now (marked "Current plan") */
   current: boolean;
+  /**
+   * A first plan here starts with a trial whose days cost something: the price line is this instead of `price` and
+   * `per` ("$1 for 3 days, then $19/mo"), and the button says "Start for $1". Absent on a plan without the trial.
+   */
+  trial?: TrialPriceLine;
   button: { label: string; aria: string; primary: boolean; disabled: boolean };
 }
 
@@ -333,7 +408,7 @@ export interface PaywallView {
   cells: PaywallCell[];
   /** how many cards in the row, Free and Custom included: its columns follow it, 4 at most across */
   columns: number;
-  /** the free trial a pick starts with, in days (0: none, or this is a plan change) */
+  /** the free trial a pick starts with, in days (0: none, or this is a plan change), on the cards whose plan has it (`planHasTrial`) */
   trialDays: number;
   /** what those days cost ("$1"); absent while they are free */
   trialPrice?: string;
@@ -366,23 +441,28 @@ export function paywallView(catalog: CloudCatalog | null | undefined, o: {
   const current = o.current ?? undefined;
   const add = !!o.add && !current;
   const cards = kind === 'work' ? workPaywall(catalog, interval, members, boost) : personalPaywall(catalog, interval, o.current?.plan, boost, !add);
-  const order = cards.map((c) => c.id);
+  // every plan's place, not only the cards': someone may be on one the catalog no longer has
+  const order = CloudPlanId.options;
   const trialDays = !current && !add && o.trialDays && o.trialDays > 0 ? Math.round(o.trialDays) : 0;
   const trialPrice = trialDays ? o.trialPrice : undefined;
   const cells = cards.map((c): PaywallCell => {
     const move = current ? planMove(order, current, { plan: c.id, interval, ...(current.seats !== undefined ? { seats: members } : {}) }) : null;
     const isCurrent = !!current && c.id === current.plan;
     const choose = add ? t('shared.paywall.add', { name: c.name }) : t('shared.paywall.choose', { name: c.name });
-    const label = c.off ? (c.offText ?? choose) : move ? planMoveLabel(move, c.name, interval) : trialDays ? trialCta(trialDays, trialPrice) : choose;
+    // the trial is on this card's plan only where the catalog says so (`planHasTrial`); every other one is paid in full
+    const days = trialDays && !c.off && planHasTrial(catalog, c.id) ? trialDays : 0;
+    const line = days && trialPrice ? trialPriceLine(days, trialPrice, c.price, interval) : undefined;
+    const label = c.off ? (c.offText ?? choose) : move ? planMoveLabel(move, c.name, interval) : line ? startFor(line.cost) : days ? trialCta(days, trialPrice) : choose;
     const disabled = c.off || move === 'current' || (!!o.soldOut && !current) || !!o.blocked;
     const highlight = current ? isCurrent : c.highlight;
     const badge = isCurrent ? { text: paywallBadge('currentPlan'), tone: 'accent' as const } : current && c.highlight ? undefined : c.badge;
     const { badge: _drop, ...card } = c;
     void _drop;
-    // a trial's button says the same on every card, so its spoken name adds the plan
-    const spoken = trialDays && !c.off ? t('shared.paywall.spokenOf', { label, name: c.name }) : label;
+    // a trial's button says the same on every card, so its spoken name adds the plan (and a priced trial's line)
+    const spoken = line ? t('shared.paywall.spokenOf', { label, name: `${c.name}, ${trialPriceText(line)}` }) : days ? t('shared.paywall.spokenOf', { label, name: c.name }) : label;
     return {
-      ...card, ...(trialDays ? { sub: trialSub(trialDays, interval, trialPrice) } : {}), ...(badge ? { badge } : {}), highlight, current: isCurrent,
+      // a priced trial's line says what follows it: the card keeps its own sub-line and drops the struck yearly price
+      ...card, ...(line ? { struck: '', trial: line } : days ? { sub: trialSub(days, interval, trialPrice) } : {}), ...(badge ? { badge } : {}), highlight, current: isCurrent,
       button: {
         label,
         aria: kind === 'work' && !isCurrent && !c.off ? tn('shared.paywall.forMembers', members, { label: spoken }) : spoken,
@@ -393,12 +473,14 @@ export function paywallView(catalog: CloudCatalog | null | undefined, o: {
   });
   const free = o.mode === 'buy' && kind === 'personal';
   const custom = kind === 'work';
+  // no card on sale here has the trial: none is offered
+  const offered = trialDays && cards.some((c) => !c.off && planHasTrial(catalog, c.id)) ? trialDays : 0;
   return {
     kind, interval, intervals, members, people: kind === 'work' ? members : 1, contact: kind === 'personal' && !o.add,
     showKinds: o.mode === 'buy' && hasWork,
     showStepper: o.mode !== 'personal' && hasWork,
     stepper: { min: o.mode === 'team' ? bounds.min : 1, max: bounds.max },
-    free, custom, cells, columns: cells.length + (custom || free ? 1 : 0), trialDays, ...(trialPrice ? { trialPrice } : {}),
+    free, custom, cells, columns: cells.length + (custom || free ? 1 : 0), trialDays: offered, ...(offered && trialPrice ? { trialPrice } : {}),
   };
 }
 
@@ -431,8 +513,9 @@ export const FREE_CARD = {
   ] as PlanGroup[],
 } as const;
 
-/** `FREE_CARD` in the interface's language (the constant stays English for the backend's pages). */
-export function freeCard(): typeof FREE_CARD {
+/** `FREE_CARD` in the interface's language (the constant stays English), with the free days in the cloud where the catalog has them: a plan of one's own is for one's own computer there */
+export function freeCard(catalog?: Pick<CloudCatalog, 'freeCloud'> | null): typeof FREE_CARD {
+  const cloud = catalog?.freeCloud;
   return {
     name: FREE_CARD.name,
     price: FREE_CARD.price,
@@ -441,9 +524,18 @@ export function freeCard(): typeof FREE_CARD {
     groups: [
       {
         title: t('shared.plan.free.group'),
-        rows: (['unlimited', 'computerUse', 'telegram', 'routines', 'apps'] as const).map((k) => ({ icon: 'check' as const, text: t(`shared.plan.free.${k}`) })),
+        rows: [
+          ...(['unlimited', 'computerUse', 'telegram', 'routines', 'apps'] as const).map((k) => ({ icon: 'check' as const, text: t(`shared.plan.free.${k}`) })),
+          ...(cloud ? [{ icon: 'check', text: ownPlansUseLine() }] : []),
+        ],
       },
-      { title: t('shared.plan.group.ai'), rows: [{ icon: 'key', text: ownPlansUseLine() }] },
+      cloud
+        ? { title: 'AppuBot Cloud', rows: [
+          { icon: 'cloud', text: tn('shared.plan.free.cloudDays', cloud.days) },
+          ...(cloud.aiCredits ? [{ icon: 'sparkle', text: tn('shared.plan.free.aiCredits', cloud.aiCredits) }] : []),
+          { icon: 'chip', text: tn('shared.plan.free.credits', cloud.credits) },
+        ] }
+        : { title: t('shared.plan.group.ai'), rows: [{ icon: 'key', text: ownPlansUseLine() }] },
     ],
   } as typeof FREE_CARD;
 }
@@ -663,6 +755,7 @@ ${scheme(o.dark, PAYWALL_TOKENS.dark)}
 .pw-amount{font-size:44px;line-height:48px;letter-spacing:-.03em;font-weight:500;font-variant-numeric:tabular-nums;color:var(--pw-fg)}
 .pw-struck{font-size:18px;color:var(--pw-muted);text-decoration:line-through;text-decoration-thickness:1px}
 .pw-per,.pw-sub{font-size:15px;line-height:20px;color:var(--pw-muted)}
+.pw-then{font-weight:500;color:var(--pw-fg)}
 .pw-sub{margin-top:6px;font-size:14px}
 .pw-cta{margin-top:20px}
 .pw-cta-stack{display:flex;flex-direction:column;gap:8px}

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { HeyAppuSettingsSchema, type HeyAppuAnswer, type HeyAppuSettings, type HeyAppuState } from '@appubot/protocol';
+import { HeyAppuSettingsSchema, heyAppuOn, setHeyAppuAvailableForTests, type HeyAppuAnswer, type HeyAppuSettings, type HeyAppuState } from '@appubot/protocol';
 import type { CoreCtx } from '../../context';
 import { ActorLeaseHolder } from '../actorLease';
 import type { HelperTransport } from '../nativeHelper';
@@ -173,6 +173,8 @@ describe('Hey Appu hands over', () => {
         send: (p: Record<string, unknown>, via: string, o: Record<string, unknown>) => { sent.push({ p, via, o }); return { userMessage: { threadId: `t-${String(p.botId)}` }, agentMessageId: 'a1' }; },
         warm: (botId: string) => warmed.push(botId),
       },
+      // no cloud bots: the account's brain isn't linked
+      cloudAccount: { link: { bots: () => [], has: () => false } },
     });
     (ctx.s.computer as unknown as { stayBehind: (id: string) => void }).stayBehind = (id) => behind.push(id);
     const pipe = fakePipe();
@@ -227,6 +229,20 @@ describe('Hey Appu on and off', () => {
     turn(true);
     stop();
     expect(ctx.s.heyAppu).toBeUndefined();
+  });
+
+  it('never runs while Hey Appu is out of the product, whatever a computer saved', () => {
+    Object.defineProperty(process, 'platform', { value: 'darwin' });
+    setHeyAppuAvailableForTests(false);
+    try {
+      const { ctx, turn } = app(true, fakePipe().transport);
+      const stop = runHeyAppu(ctx, models);
+      expect(ctx.s.heyAppu).toBeUndefined();
+      turn(true);
+      expect(ctx.s.heyAppu).toBeUndefined();
+      expect(heyAppuOn({ enabled: true })).toBe(false);
+      stop();
+    } finally { setHeyAppuAvailableForTests(true); }
   });
 
   it('stays off without the Mac helper', () => {

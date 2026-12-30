@@ -8,7 +8,6 @@
  *               ?theme=dark|light  ?voice=ready|off (speech models downloaded / unsupported)  ?live=off|old (Codex signed out / too old for live calls)  ?panel=skills|memory|routines|files|computer (computer: with ?screen=asleep|waking|connecting|live|reconnecting|paused|unreachable)  ?page=apps|connected (the Connect apps popup, or its connected apps)
  *               ?settings=providers (or any Settings section)
  *               ?bot=bot_ledger (another bot than Appu)   ?approval=0|purchase   ?forms=1 (a form and a Vault card)   ?apps=onboarding|none|one|many|accounts (signed out of Composio, nothing connected, one Gmail, fifteen connected, apps with several accounts)
- *               ?threads=1 (the thread switcher open, one of Appu's older threads unread)
  *               ?unread=1 (Ledger pinned, its GSTR-1 reply not seen yet: the tile's blue dot, the chat's NEW line)
  *               ?threadlist=1 (Appu in the list with more threads: two unread, one waiting on you)
  *               ?editor=1 (the bot's side panel open on Details, where it is set up)
@@ -45,6 +44,9 @@ import { benchMessages } from './benchThread';
 import { installBench } from './mockBench';
 import { Runs } from './mockChat';
 import { mockCloudState, mockCredit, mockHostOf, mockLive, mockNeeds, mockNeedsAt, mockStartOnCloud } from './mockCloud';
+import { mockLocked, mockPlanAsked, mockStartOnBrain } from './mockBrain';
+import { openPlan } from '../features/brain/planStore';
+import { brainOn } from '../features/brain/brainStore';
 import { setCloudClientFactory, switchComputer, useCloudLink } from '../features/cloud/cloudClient';
 import { setServerCheck } from '../features/cloud/serverCheck';
 import { keepRoster } from '../features/cloud/rosters';
@@ -95,6 +97,7 @@ export class MockGateway implements GatewayLike {
     this.messages = seed.messages;
     this.handlers = createHandlers(this);
     if (this.cloud) this.becomeCloud(opts.hostName);
+    if (mockLocked()) this.db.providers = this.db.providers.map((p) => (p.id === 'opencode' || p.profile?.source === 'credit' ? p : { ...p, locked: true }));
     // the renderer bench (apps/desktop/bench): `?long=600` puts a long history before Appu's main chat, `?bench=1`
     // adds window.__appubotBench
     const q = new URLSearchParams(location.search);
@@ -245,6 +248,22 @@ export class MockGateway implements GatewayLike {
     this.firstHello = false;
     setCloudClientFactory((info) => new MockGateway({ cloud: true, hostName: info.hostName }));
     if (mockStartOnCloud()) this.later(() => void switchComputer('cloud'), 300);
+    // `&on=brain`: the account's cloud brain on screen, once the Mac follows it (`&brain=<state>`), on the chat
+    // `&chat=<id>` (`bchat_week`), with `&panel=` open
+    if (mockStartOnBrain()) {
+      const chat = new URLSearchParams(location.search).get('chat');
+      const panel = this.opts.panel;
+      const go = (): void => {
+        if (!brainOn()) { this.later(go, 200); return; }
+        void switchComputer('cloud').then(async () => {
+          if (chat) await openThread(chat);
+          if (panel) setState({ rightOpen: true, rightTab: panel });
+          const plan = mockPlanAsked();
+          if (plan) openPlan(plan);
+        });
+      };
+      this.later(go, 300);
+    }
     // `&on=team`: the team Acme's shared computer on screen (a team state)
     if (new URLSearchParams(location.search).get('on') === 'team') this.later(() => void switchComputer('cloud', 'team_acme'), 300);
     // `&on=computer`: the first of the person's computers beyond their first on screen (`&computers=<n>`)
@@ -320,6 +339,7 @@ export class MockGateway implements GatewayLike {
     if (this.opts.thread === 'media') void openThread(IDS.appuMedia);
     if (this.opts.thread === 'routines') void openThread(IDS.appuRoutines);
     if (this.opts.thread === 'work') void openThread(IDS.appuWork);
+    if (this.opts.thread === 'report') void openThread(IDS.appuReport);
     if (this.opts.thread === 'failed') void openThread(IDS.appuFailed);
     if (this.opts.thread === 'backup') void openThread(IDS.appuBackup);
     if (this.opts.thread === 'docs') void openThread(IDS.appuDocs);
@@ -332,15 +352,12 @@ export class MockGateway implements GatewayLike {
     if (panel) setState({ rightOpen: true, rightTab: panel });
     if (this.opts.page) openMarketApps({ view: this.opts.page === 'connected' ? 'connected' : 'browse' });
     if (this.opts.settings) ui.openSettings(this.opts.settings);
-    if (this.opts.threads) {
-      ui.markUnread(IDS.appuScreens);
-      setState({ rightOpen: true, rightTab: 'threads' });
-    }
     if (this.opts.unread) ui.markUnread(IDS.ledgerChat, 'm_gst_2');
     if (this.opts.threadList) { ui.markUnread(IDS.appuScreens); ui.markUnread(IDS.appuGoa); }
     if (this.opts.editor) setState({ rightOpen: true, rightTab: 'bot' });
     if (this.opts.newBot) ui.openModal({ kind: 'new-bot' });
-    if (this.opts.main) ui.openPage(this.opts.main, this.opts.search);
+    if (this.opts.main === 'usage') ui.openSettings('usage');
+    else if (this.opts.main) ui.openPage(this.opts.main, this.opts.search);
   }
 
   /* ---------- helpers used by handlers / simulations ---------- */

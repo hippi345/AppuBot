@@ -11,14 +11,21 @@ import {
   CloudNoticesSchema, CloudOverviewSchema, CloudPairResponseSchema, CloudPairedDevicesSchema, CloudPlanChangePreviewSchema, CloudPlanChangeResponseSchema, CloudPortalResponseSchema, CloudSessionSchema, CloudTeamSchema, CloudWorkspaceSchema,
   type CloudCreditSettings, type CloudPromo, type CloudBackupList, type CloudRepairRequest, type CloudRepairResponse, type CloudTeam, type CloudTeamLogins, type CloudTeamRole, type CloudAccessLog, type CloudAccount, type CloudAuthTokenResponse, type CloudCatalog, type CloudCheckoutRequest, type CloudCheckoutResponse, type CloudComputer, type CloudDesktopLink, type CloudDevice, type CloudErrorCode, type CloudPairedDevices, type CloudNotices, type CloudOverview, type CloudPairResponse, type CloudPlanChangePreview, type CloudPlanChangeRequest, type CloudPlanChangeResponse, type CloudPortalResponse, type CloudSession, type CloudWorkspace,
 } from '@appubot/protocol';
+import { brainPathFor } from './brainSocket';
+import { CREDITS_PATHS, CreditsHistorySchema, CreditsSchema, type Credits, type CreditsHistory } from '@appubot/protocol';
 import { HeyAppuCloudTokenSchema, type HeyAppuCloudToken } from '@appubot/protocol';
+import { CloudSupportIdentitySchema, type CloudSupportIdentity } from '@appubot/protocol';
+import { SANDBOX_PATHS, SandboxComputersSchema, SandboxScreenSchema, SandboxStatusSchema, type SandboxComputers, type SandboxPick, type SandboxScreen, type SandboxStart, type SandboxStatus } from '@appubot/protocol';
 import { CloudServerClaimSchema, CloudServerClaimStatusSchema, CloudServerGrantSchema, type CloudServerClaim, type CloudServerClaimStatus, type CloudServerGrant } from '@appubot/protocol';
+
+/** a refusal as the backend sends it: a code this app has no word for (a newer one) keeps its code and its message */
+const AnyRefusalSchema = z.object({ error: CloudErrorSchema.shape.error.extend({ code: z.string().min(1) }) });
 
 /** how long `pair` may take: the backend wakes the computer and waits for its gateway before it asks for the code */
 export const CLOUD_PAIR_WAIT_MS = 240_000;
 
 export class CloudApiError extends Error {
-  constructor(public code: CloudErrorCode | 'network' | 'bad_answer', message: string, public status: number, public retryAfter?: number) {
+  constructor(public code: CloudErrorCode | 'network' | 'bad_answer' | (string & {}), message: string, public status: number, public retryAfter?: number) {
     super(message);
     this.name = 'CloudApiError';
   }
@@ -93,7 +100,7 @@ export class CloudApi {
     let json: unknown = null;
     try { json = text ? JSON.parse(text) : null; } catch { json = null; }
     if (!res.ok) {
-      const err = CloudErrorSchema.safeParse(json);
+      const err = AnyRefusalSchema.safeParse(json);
       if (res.status === 401) this.onUnauthorized?.();
       if (err.success) throw new CloudApiError(err.data.error.code, err.data.error.message, res.status, err.data.error.retryAfter);
       throw new CloudApiError(res.status === 401 ? 'unauthorized' : 'internal', `AppuBot’s account service answered ${res.status}`, res.status);
@@ -111,13 +118,16 @@ export class CloudApi {
     return r;
   }
   /** the apps: the browser page's grant code plus the PKCE verifier for a session */
-  async redeemGrant(code: string, codeVerifier: string, device: CloudDevice): Promise<CloudAuthTokenResponse> {
-    const r = await this.call('POST', '/auth/token', CloudAuthTokenResponseSchema, { code, codeVerifier, device }, { auth: false });
+  /** `installId`: the app's hashed per-install id (protocol `CloudInstallIdSchema`), sent with the sign-in only */
+  async redeemGrant(code: string, codeVerifier: string, device: CloudDevice, installId?: string): Promise<CloudAuthTokenResponse> {
+    const r = await this.call('POST', '/auth/token', CloudAuthTokenResponseSchema, { code, codeVerifier, device, ...(installId ? { installId } : {}) }, { auth: false });
     this.token = r.token;
     return r;
   }
   session(): Promise<CloudSession> { return this.call('GET', '/auth/session', CloudSessionSchema); }
   async signOut(): Promise<void> { try { await this.call('POST', '/auth/signout', okSchema, {}); } finally { this.token = null; } }
+  /** the account deleted for good (only where it says `canDelete`); the session goes with it */
+  async deleteAccount(): Promise<void> { await this.call('POST', '/account/delete', okSchema, { confirm: 'delete' }); this.token = null; }
 
   // --- the account and the computer ---
   // Every computer and billing call takes an optional `team`: absent, the person's own cloud computer; a team's id,
@@ -166,12 +176,36 @@ export class CloudApi {
   desktopLink(team?: CloudScope): Promise<CloudDesktopLink> { return this.call('POST', `${computerPath(team)}/desktop`, CloudDesktopLinkSchema, {}); }
   notices(after: number, team?: CloudScope): Promise<CloudNotices> { return this.call('GET', `${computerPath(team)}/notices?after=${after}`, CloudNoticesSchema); }
   accessLog(team?: CloudScope): Promise<CloudAccessLog> { return this.call('GET', `${computerPath(team)}/access-log`, CloudAccessLogSchema); }
+  /** `GET /v1/brain/access-log`: the account's cloud brain's log, in the computer's shape (its vault's releases and refusals too) */
+  brainAccessLog(): Promise<CloudAccessLog> { return this.call('GET', '/brain/access-log', CloudAccessLogSchema); }
+  /** `GET /v1/credits`: the account's Usage Credits; null while the backend has them off */
+  credits(): Promise<Credits | null> {
+    return this.call('GET', creditsPath('get'), CreditsSchema).catch((e: unknown) => { if (e instanceof CloudApiError && e.status === 404) return null; throw e; });
+  }
+  /** a page of what moved them, newest first */
+  creditsHistory(cursor?: string): Promise<CreditsHistory> { return this.call('GET', `${creditsPath('history')}${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`, CreditsHistorySchema); }
+  /** the computer on demand of an account whose cloud is its brain (`sandbox.ts`): where it is. `account`: a shared plan's or team's, by its id */
+  sandbox(account?: string): Promise<SandboxStatus> { return this.call('GET', sandboxPath('status', account), SandboxStatusSchema); }
+  /** all of them; null while the backend keeps only the one */
+  sandboxComputers(account?: string): Promise<SandboxComputers | null> {
+    return this.call('GET', sandboxPath('computers', account), SandboxComputersSchema).catch((e: unknown) => { if (e instanceof CloudApiError && e.status === 404) return null; throw e; });
+  }
+  /** one made now unless one is there or on its way */
+  sandboxStart(o: SandboxStart = {}, account?: string): Promise<SandboxStatus> { return this.call('POST', sandboxPath('start', account), SandboxStatusSchema, o); }
+  /** saved and deleted now, unless a bot is working on it */
+  sandboxStop(o: SandboxPick = {}, account?: string): Promise<SandboxStatus> { return this.call('POST', sandboxPath('stop', account), SandboxStatusSchema, o); }
+  /** its screen's links, signed for a minute; `not_ready` (409) until it is ready */
+  sandboxScreen(o: SandboxPick = {}, account?: string): Promise<SandboxScreen> { return this.call('POST', sandboxPath('screen', account), SandboxScreenSchema, o); }
   /** wakes a live computer for "Download my bots" (refused on hold or after the plan ended) */
   exportStart(team?: CloudScope): Promise<CloudComputer> { return this.call('POST', `${computerPath(team)}/export-start`, CloudComputerSchema, {}); }
   /** Fix your computer (owners; a team's admins): its saved copies, newest first (an Agent37 read: never wakes it) */
   backups(team?: CloudScope): Promise<CloudBackupList> { return this.call('GET', `${computerPath(team)}/backups`, CloudBackupListSchema); }
   /** Update, Recover or Reset; it runs on the backend and its progress rides `computer().repair` (a retry with the same `requestId` is the same repair) */
   repair(req: CloudRepairRequest, team?: CloudScope): Promise<CloudRepairResponse> { return this.call('POST', `${computerPath(team)}/repair`, CloudRepairResponseSchema, req, { timeoutMs: 40_000 }); }
+
+  // --- the support chat ---
+  /** the account's identifier for the support chat and the backend's signature of it (none until the backend holds the inbox's key; a backend from before answers 404) */
+  supportIdentity(): Promise<CloudSupportIdentity> { return this.call('GET', '/support/identity', CloudSupportIdentitySchema); }
 
   // --- the free Claude day ---
   /** whether a free Claude day is on (public: a signed-out app asks too) */
@@ -248,6 +282,9 @@ const scope = (on?: CloudScope): string => {
 };
 /** where a computer's own calls live: `/computer/start`, a team's `/teams/:id/computer/start`, one by id `/computers/:id/start` */
 const computerPath = (on?: CloudScope): string => (typeof on === 'object' && on.computer ? scope(on) : `${scope(on)}/computer`);
+/** `SANDBOX_PATHS` under this client's prefix (`/v1` is its own) */
+const creditsPath = (k: keyof typeof CREDITS_PATHS): string => CREDITS_PATHS[k].replace(/^\/v1/, '');
+const sandboxPath = (k: keyof typeof SANDBOX_PATHS, account?: string): string => brainPathFor(SANDBOX_PATHS[k].replace(/^\/v1/, ''), account);
 
 const okSchema = z.object({ ok: z.literal(true) });
 

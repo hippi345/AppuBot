@@ -28,9 +28,8 @@ import { botName, useBotNames } from './botNames';
 
 export type LibraryView = 'mosaic' | 'grid' | 'list';
 
-/** a mosaic column at its narrowest, the most columns, and the gap between tiles */
+/** a mosaic column at its narrowest (as many columns as the page holds) and the gap between tiles */
 const MOSAIC_MIN = 220;
-const MOSAIC_MAX = 4;
 const MOSAIC_GAP = 10;
 /** a file's card in the mosaic: 12px in, its type and name, then where it came from */
 const CARD_H = 86;
@@ -41,7 +40,7 @@ const ASPECT_MAX = 2.6;
 
 /** a tile's box: the Files tab's corner and fill */
 const BOX = 'relative block overflow-hidden rounded-[var(--page-r-card)] bg-[var(--page-card)]';
-const FOCUS = 'outline-none focus-visible:shadow-[0_0_0_2px_var(--ab-ring)]';
+const FOCUS = 'outline-none';
 /** over a picture: the clip's play mark, the ⋯ */
 const OVER = 'bg-[var(--page-glass)] text-fg [-webkit-backdrop-filter:var(--page-blur-clear)] [backdrop-filter:var(--page-blur-clear)]';
 
@@ -122,12 +121,28 @@ export function useItemSrc(i: LibraryItem): string {
   return i.file ? fileSrc : kept;
 }
 
-/** pictures' and clips' shapes (width over height), by item, as they load: the mosaic lays them out by these */
-const aspects = new Map<string, number>();
+const ASPECTS_KEY = 'appubot:library-shapes';
+const ASPECTS_KEPT = 300;
+function keptAspects(): [string, number][] {
+  try {
+    const kept: unknown = JSON.parse(localStorage.getItem(ASPECTS_KEY) ?? '[]');
+    return Array.isArray(kept) ? kept.filter((x): x is [string, number] => Array.isArray(x) && typeof x[0] === 'string' && x[1] > 0) : [];
+  } catch { return []; }
+}
+let keepTimer: ReturnType<typeof setTimeout> | undefined;
+function keepAspects(): void {
+  clearTimeout(keepTimer);
+  keepTimer = setTimeout(() => { try { localStorage.setItem(ASPECTS_KEY, JSON.stringify([...aspects].slice(-ASPECTS_KEPT))); } catch { /* full: read again the next time */ } }, 500);
+}
+
+/** pictures' and clips' shapes (width over height), by item, as they load: the mosaic lays them out by these, and the last ones are kept on this device so its tiles stand still the next time */
+const aspects = new Map<string, number>(keptAspects());
 const aspectOf = (key: string): number => Math.min(ASPECT_MAX, Math.max(ASPECT_MIN, aspects.get(key) ?? ASPECT_GUESS));
 function noteAspect(key: string, w: number, h: number, changed?: () => void): void {
-  if (!w || !h || aspects.get(key) === w / h) return;
-  aspects.set(key, w / h);
+  const shape = Math.round((w / h) * 1000) / 1000;
+  if (!shape || !Number.isFinite(shape) || aspects.get(key) === shape) return;
+  aspects.set(key, shape);
+  keepAspects();
   changed?.();
 }
 
@@ -167,7 +182,7 @@ export function TypeBadge({ item, size }: { item: LibraryItem; size: 36 | 40 | 4
 
 /** a tile's edge: a hairline that darkens under the pointer */
 function Edge() {
-  return <span aria-hidden className="pointer-events-none absolute inset-0 rounded-[inherit] shadow-[inset_0_0_0_1px_var(--page-card-ring)] group-hover/tile:shadow-[inset_0_0_0_1px_var(--page-ring-strong)]" />;
+  return <span aria-hidden className="pointer-events-none absolute inset-0 rounded-[inherit] border-(length:--ab-hair) border-[var(--ab-hairline)] group-hover/tile:border-[color-mix(in_srgb,var(--page-fg)_18%,transparent)]" />;
 }
 
 /** the actions a file has, in its ⋯ menu */
@@ -253,7 +268,7 @@ function ItemMenu({ item, over, always, className }: { item: LibraryItem; over?:
             type="button"
             aria-label={t('library.moreFor', { name: itemName(item) })}
             className={cn(
-              'grid size-7 place-items-center rounded-[7px] outline-none focus-visible:shadow-[inset_0_0_0_1.5px_color-mix(in_srgb,var(--ab-fg)_30%,transparent)]',
+              'grid size-7 place-items-center rounded-[7px] outline-none',
               always ? 'text-muted' : 'opacity-0 group-focus-within/tile:opacity-100 group-hover/tile:opacity-100 aria-expanded:opacity-100',
               over
                 ? cn(OVER, 'hover:bg-[var(--page-card)] aria-expanded:bg-[var(--page-card)]')
@@ -359,7 +374,7 @@ function useWidth<T extends HTMLElement>(): [RefObject<T | null>, number] {
 export function Mosaic({ items }: { items: LibraryItem[] }) {
   const [ref, width] = useWidth<HTMLUListElement>();
   const [, relayout] = useReducer((n: number) => n + 1, 0);
-  const columns = columnsFor(width, MOSAIC_MIN, MOSAIC_GAP, MOSAIC_MAX);
+  const columns = columnsFor(width, MOSAIC_MIN, MOSAIC_GAP);
   const colWidth = width ? (width - MOSAIC_GAP * (columns - 1)) / columns : 0;
   const heights = items.map((i) => (isPicture(i) || isClip(i) ? Math.round(colWidth / aspectOf(i.key)) : CARD_H));
   const { places, height } = masonry(heights, columns, MOSAIC_GAP);

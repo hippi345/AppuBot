@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
-  ACCOUNT_TRAITS, ANALYTICS_EVENTS, AnalyticsClient, MONEY_EVENTS, type AnalyticsKey, type AnalyticsStorage, type TrackItem,
-  analyticsAgent, cleanAccountTraits, cleanEvent, errorReport, firstTouch, firstTouchFromMetadata, firstTouchMetadata,
-  scrubFilename, scrubMessage, visitIdsFromMetadata, visitIdsMetadata,
+  ACCOUNT_TRAITS, ANALYTICS_EVENTS, AnalyticsClient, MONEY_EVENTS, PROFILE_TRAITS, SERVER_PROFILE_TRAITS, type AnalyticsKey,
+  type AnalyticsStorage, type TrackItem, analyticsAgent, cleanAccountTraits, cleanEvent, cleanProfileTraits, cleanServerProfileTraits,
+  cleanValue, errorReport, firstTouch, firstTouchFromMetadata, firstTouchMetadata, scrubFilename, scrubMessage, visitIdsFromMetadata,
+  visitIdsMetadata, webAnalyticsKey,
 } from './index';
 
 const memory = (): AnalyticsStorage & { data: Map<AnalyticsKey, string> } => {
@@ -98,6 +99,23 @@ describe('the event catalog', () => {
     expect(Object.keys(ACCOUNT_TRAITS).every((k) => k.startsWith('billing_'))).toBe(true);
   });
 
+  it('lets only the backend\'s profile traits carry an email, and only as an email', () => {
+    const kinds = (shape: Record<string, unknown>) => Object.entries(shape).filter(([, kind]) => kind === 'email').map(([key]) => key);
+    for (const [event, props] of Object.entries(ANALYTICS_EVENTS)) expect(kinds(props), event).toEqual([]);
+    expect(kinds(PROFILE_TRAITS)).toEqual([]);
+    expect(kinds(ACCOUNT_TRAITS)).toEqual([]);
+    expect(kinds(SERVER_PROFILE_TRAITS)).toEqual(['email']);
+    expect(cleanProfileTraits({ heard_from: 'friend', email: 'ann@example.com' })).toEqual({ heard_from: 'friend' });
+    expect(cleanServerProfileTraits({ heard_from: 'friend', email: '  Ann.Lee+bots@Example.co.UK ', name: 'Ann' }))
+      .toEqual({ heard_from: 'friend', email: 'ann.lee+bots@example.co.uk' });
+    const tooLong = ['a'.repeat(65) + '@example.com', 'ann@' + 'd'.repeat(250) + '.com'];
+    for (const bad of ['ann', 'ann@', '@example.com', 'ann@localhost', 'ann lee@example.com', 'a@b@example.com', 'ann@example..com', ...tooLong, 42, null]) {
+      expect(cleanServerProfileTraits({ email: bad }), String(bad)).toEqual({});
+    }
+    expect(cleanServerProfileTraits({ first_utm_source: 'ann@example.com', first_ref_domain: 'ann@example.com' })).toEqual({});
+    expect(cleanValue('tag', 'ann@example.com')).toBeUndefined();
+  });
+
   it('names agents by their built-in, profiles included, else other', () => {
     expect(analyticsAgent('claude-code@work')).toBe('claude-code');
     expect(analyticsAgent('gemini-cli')).toBe('gemini');
@@ -169,14 +187,37 @@ describe('the client', () => {
     const identifies = sent.filter((s) => s.url.includes('/identify?'));
     expect(identifies.map((s) => s.url)).toEqual(['https://basket.test/identify?client_id=cid_test', 'https://basket.test/identify?client_id=cid_test']);
     expect(identifies[0]!.body).toMatchObject({ profileId: 'acc_1', anonymousId: anon, traits: { heard_from: 'youtube' } });
-    expect(identifies[1]!.body).toMatchObject({ profileId: 'acc_2', anonymousId: anon });
+    const second = (identifies[1]!.body as { anonymousId: string }).anonymousId;
+    expect(identifies[1]!.body).toMatchObject({ profileId: 'acc_2' });
     const all = events();
+    const third = all[3]!.anonymousId;
+    expect(new Set([anon, second, third]).size).toBe(3);
     expect(all.map((e) => [e.name, e.profileId ?? null, e.properties.group_account ?? null, e.anonymousId])).toEqual([
       ['bot_created', null, null, anon],
       ['channel_connected', 'acc_1', 'acc_1', anon],
-      ['app_connected', 'acc_2', 'acc_team', anon],
-      ['bot_created', null, null, anon],
+      ['app_connected', 'acc_2', 'acc_team', second],
+      ['bot_created', null, null, third],
     ]);
+  });
+
+  it('keeps the anonymous id through sign-ins of one account and sign-outs with no one signed in', () => {
+    const { client } = rig();
+    const anon = client.anonymousId;
+    client.signOut();
+    client.identify('acc_1');
+    client.identify('acc_1', { group: 'acc_team' });
+    expect(client.anonymousId).toBe(anon);
+    client.signOut();
+    const next = client.anonymousId;
+    expect(next).not.toBe(anon);
+    client.signOut();
+    expect(client.anonymousId).toBe(next);
+    expect(client.profileId).toBeNull();
+  });
+
+  it('names the web app\'s localStorage keys, which the site reads for the signed-in account', () => {
+    expect(webAnalyticsKey('account')).toBe('appubot:analytics:account');
+    expect(webAnalyticsKey('id')).toBe('appubot:analytics:id');
   });
 
   it('keeps events through a failed send', async () => {
@@ -194,6 +235,104 @@ describe('the client', () => {
     await client.flush();
     expect(sent).toHaveLength(1);
     expect(client.pending()).toHaveLength(0);
+  });
+
+  it('sends the first open at once, not on the next timer', async () => {
+    const { client, events } = rig();
+    client.start({ platform: 'android', version: '2026.1220.2' });
+    await Promise.resolve();
+    await client.flush();
+    expect(events().map((e) => e.name)).toEqual(['app_first_open']);
+    await client.stop(0);
+  });
+
+  describe('with keepQueue', () => {
+    type Reply = { ok: boolean; status: number };
+    function kept(storage = memory(), reply: () => Promise<Reply> = async () => ({ ok: true, status: 200 })) {
+      const sent: TrackItem[][] = [];
+      let n = 0;
+      const client = new AnalyticsClient({
+        clientId: 'cid_test', apiUrl: 'https://basket.test', app: 'phone', storage, keepQueue: true, flushAt: 1000,
+        newId: () => `id-${++n}`,
+        fetch: async (url, init) => { const r = await reply(); if (r.ok && url.includes('/track?')) sent.push(JSON.parse(init.body) as TrackItem[]); return r; },
+      });
+      return { client, storage, sent, names: () => sent.flat().map((e) => e.name) };
+    }
+    const never = () => new Promise<Reply>(() => {});
+
+    it('keeps the first open until Databuddy has it, so a restart before the send still sends it once', async () => {
+      const storage = memory();
+      const first = kept(storage, never);
+      first.client.start({ platform: 'ios', version: '2026.1218.2' });
+      expect(storage.data.get('opened')).toBe('1');
+      expect(JSON.parse(storage.data.get('queue')!)).toMatchObject([{ name: 'app_first_open', eventId: 'app_first_open:id-1' }]);
+
+      const next = kept(storage);
+      next.client.start({ platform: 'ios', version: '2026.1220.1' });
+      await next.client.flush();
+      expect(next.sent.flat()).toMatchObject([{ name: 'app_first_open', eventId: 'app_first_open:id-1', properties: { version: '2026.1218.2' } }]);
+      expect(storage.data.has('queue')).toBe(false);
+      await first.client.stop(0);
+      await next.client.stop(0);
+    });
+
+    it('keeps a failed batch for the next try and the next run, and forgets it once sent', async () => {
+      let ok = false;
+      const storage = memory();
+      const a = kept(storage, async () => (ok ? { ok: true, status: 200 } : { ok: false, status: 503 }));
+      a.client.track('bot_created', { from: 'blank' });
+      await a.client.flush();
+      a.client.track('feature_used', { feature: 'phone' });
+      expect(a.sent).toEqual([]);
+      expect((JSON.parse(storage.data.get('queue')!) as TrackItem[]).map((e) => e.name)).toEqual(['bot_created', 'feature_used']);
+
+      ok = true;
+      const b = kept(storage);
+      b.client.track('onboarding_completed', { skipped_steps: 0 });
+      b.client.start();
+      await b.client.flush();
+      expect(b.names()).toEqual(['bot_created', 'feature_used', 'onboarding_completed']);
+      expect(storage.data.has('queue')).toBe(false);
+      await b.client.stop(0);
+    });
+
+    it('keeps the batch on its way while it is sent', async () => {
+      let answer: (r: Reply) => void = () => {};
+      const storage = memory();
+      const { client, sent } = kept(storage, () => new Promise<Reply>((r) => { answer = r; }));
+      client.track('bot_created', { from: 'blank' });
+      const sending = client.flush();
+      client.track('feature_used', { feature: 'phone' });
+      expect((JSON.parse(storage.data.get('queue')!) as TrackItem[]).map((e) => e.name)).toEqual(['bot_created', 'feature_used']);
+      answer({ ok: true, status: 200 });
+      await sending;
+      expect(sent.flat().map((e) => e.name)).toEqual(['bot_created']);
+      expect((JSON.parse(storage.data.get('queue')!) as TrackItem[]).map((e) => e.name)).toEqual(['feature_used']);
+    });
+
+    it('drops what it kept for another Client ID, and anything unreadable', async () => {
+      const storage = memory();
+      storage.set('queue', JSON.stringify([{ eventId: 'x', name: 'bot_created', websiteId: 'other' }, null, 'junk']));
+      const { client, sent } = kept(storage);
+      client.start();
+      await client.flush();
+      expect(sent).toEqual([]);
+      expect(storage.data.has('queue')).toBe(false);
+      storage.set('queue', '{not json');
+      const again = kept(storage);
+      again.client.start();
+      await again.client.flush();
+      expect(again.sent).toEqual([]);
+      await client.stop(0);
+      await again.client.stop(0);
+    });
+  });
+
+  it('keeps nothing in storage without keepQueue', async () => {
+    const { client, storage } = rig();
+    client.track('bot_created', { from: 'blank' });
+    await client.flush();
+    expect(storage.data.has('queue')).toBe(false);
   });
 
   it('sends errors to Databuddy\'s error tracking, scrubbed', async () => {
@@ -320,6 +459,7 @@ describe('no personal data', () => {
     for (const event of Object.keys(ANALYTICS_EVENTS)) client.track(event as never, sneaky as never);
     client.identify('acc_1', { traits: sneaky as never });
     client.setTraits({ heard_from: 'friend', ...sneaky } as never);
+    client.identify('acc_1', { traits: { email: 'sarthak@appubot.com' } as never });
     client.countUsage({ model: 'sarthak@appubot.com', agent: 'codex', messages: 1 });
     client.captureException(new Error('failed to read /Users/sarthak/Documents/taxes.pdf for sarthak@appubot.com: "please send the invoice to my boss"'));
     await client.flush();

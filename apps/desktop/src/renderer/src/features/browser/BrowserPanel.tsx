@@ -93,11 +93,11 @@ function BotBrowser({ bot }: { bot: Bot }) {
               type="button"
               onClick={() => openBrowserViewer(bot.id, cardRef.current?.getBoundingClientRect())}
               aria-label={t('browser.pageAria', { bot: bot.name })}
-              className="absolute inset-0 cursor-zoom-in rounded-card outline-none focus-visible:shadow-[inset_0_0_0_2px_var(--ab-ring)]"
+              className="absolute inset-0 cursor-zoom-in rounded-card outline-none"
             />
           ) : null}
           {live ? (
-            <span className="pointer-events-none absolute top-2 end-2 flex size-7 items-center justify-center rounded-full bg-black/55 text-white opacity-0 backdrop-blur group-hover:opacity-100 group-focus-within:opacity-100">
+            <span className="pointer-events-none absolute top-2 end-2 flex size-control-sm items-center justify-center rounded-full bg-black/55 text-white opacity-0 backdrop-blur group-hover:opacity-100 group-focus-within:opacity-100">
               <Icon icon={Maximize2} size={14} />
             </span>
           ) : null}
@@ -147,7 +147,7 @@ function CardState({ starting, why }: { starting: boolean; why?: string }) {
       <span className="squircle flex size-9 items-center justify-center rounded-control bg-[color-mix(in_srgb,var(--ab-fg)_6%,transparent)] text-fg-2">
         {starting ? <Spinner size={16} /> : <Icon icon={GlobeSimple} size={17} />}
       </span>
-      {!starting && why ? <span className="line-clamp-2 max-w-[260px] text-note leading-snug text-muted">{why}</span> : null}
+      {!starting && why ? <span className="line-clamp-2 max-w-[260px] text-note text-muted">{why}</span> : null}
     </span>
   );
 }

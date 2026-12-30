@@ -35,6 +35,8 @@ export interface BotFaceGeo {
   cy: number;
   r: number;
   yaw: number;
+  /** how far it nods, degrees */
+  pitch: number;
   visor: RoundRect;
   eyes: readonly [RoundRect, RoundRect];
 }
@@ -46,7 +48,7 @@ export function botFaceGeo(look: BotAvatarLook): BotFaceGeo {
   const reach = bodyReach(look.body, cx, cy - v.h * 0.3, cy + v.h * 0.3) - BOT_SPHERE.margin;
   const r = Math.max(reach, v.w / 2 / Math.sin(rad(BOT_SPHERE.wrap)));
   const ends = (Math.asin(Math.min(1, v.w / 2 / r)) * 180) / Math.PI;
-  return { cx, cy, r, yaw: Math.min(BOT_REACH.yaw, BOT_SPHERE.edge - ends), visor: v, eyes: look.eyes };
+  return { cx, cy, r, yaw: Math.min(look.reach?.yaw ?? BOT_REACH.yaw, BOT_SPHERE.edge - ends), pitch: look.reach?.pitch ?? BOT_REACH.pitch, visor: v, eyes: look.eyes };
 }
 
 /** What the face is doing: degrees, viewBox units, scales, and 0..1 for the blink (closed) and the happy eyes. */
@@ -96,7 +98,7 @@ export const BOT_SMILE = { r: 0.33, drop: 0.42, stroke: 0.23 } as const;
 /** The face of a figure (botFaceGeo) in a pose: every edge projected round the sphere. */
 export function botFace(g: BotFaceGeo, p: BotFacePose): BotFaceView {
   const yaw = rad(clamp(p.yaw, -g.yaw, g.yaw));
-  const nod = -rad(clamp(p.pitch, -BOT_REACH.pitch, BOT_REACH.pitch));
+  const nod = -rad(clamp(p.pitch, -g.pitch, g.pitch));
   const X = (x: number) => round(g.cx, g.r, x, yaw);
   const Y = (y: number) => round(g.cy, g.r, y, nod);
   const v = g.visor;
@@ -203,9 +205,9 @@ export interface BotBeats { ms: number; beats: readonly BotBeat[] }
 /**
  * Each mood's looks over its loop. tool: still a moment, looks down to the left as if reading, reads along to the
  * right, looks back up at you, glances down once more, faces you. ponder (thinking in a small place): looks up to one
- * side, holds, then the other.
+ * side, holds, then the other. typing (in a list, `busy`): its eyes run along the line it writes and jump back.
  */
-export const BOT_BEATS: Readonly<Record<'tool' | 'ponder', BotBeats>> = {
+export const BOT_BEATS: Readonly<Record<'tool' | 'ponder' | 'typing', BotBeats>> = {
   tool: {
     ms: 9600,
     beats: [[0, 0, 0, 0, 0], [1400, -12, -6, -2.6, 1.8], [2900, -4, -6, 0.6, 1.8], [4200, 10, -6, 2.6, 1.8], [6000, 0, 3, 0, -1.4], [7600, -6, -4, -1.6, 1.4], [8900, 0, 0, 0, 0]],
@@ -213,6 +215,10 @@ export const BOT_BEATS: Readonly<Record<'tool' | 'ponder', BotBeats>> = {
   ponder: {
     ms: 5200,
     beats: [[0, 0, 0, 0, 0], [700, -16, 7, -2.4, -1.6], [2700, 16, 7, 2.4, -1.6], [4600, 0, 0, 0, 0]],
+  },
+  typing: {
+    ms: 2760,
+    beats: [[0, -24, -5, -4, 1.8], [500, -18, -5, -2, 1.8], [1000, -10, -5, 0.4, 1.8], [1500, -4, -5, 2, 1.8], [2000, 0, 3, 0.6, -0.8]],
   },
 };
 /** A resting glance to the right (mirrored for the left): the eyes go, the head follows, holds, looks back. */
@@ -262,6 +268,8 @@ export interface BotRigState {
   actAt?: number;
   /** dozing at rest (a long quiet) */
   doze?: boolean;
+  /** in a place where its whole body moves while it works (BOT_BUSY): its eyes are busy while it types too */
+  busy?: boolean;
 }
 const YAW = 0, PITCH = 2, EX = 4, EY = 6, SX = 8, SY = 10, JOY = 12, LID = 14;
 const SLOTS = [EX, EY, YAW, PITCH, SX, SY, JOY, LID] as const;
@@ -343,6 +351,7 @@ export function botRigTargets(s: BotRigState, now: number): number[] {
     add(work?.face ?? BOT_BEATS.tool, now - s.since, true, 1);
     if (work?.eye) { sx *= work.eye[0]; sy *= work.eye[1]; }
   } else if (s.compact && pose.form === 'dots') add(BOT_BEATS.ponder, now - s.since + s.offset * BOT_BEATS.ponder.ms, true, 1);
+  else if (s.busy && s.mood === 'typing') add(BOT_BEATS.typing, now - s.since, true, 1);
   const a = actAt(s, now);
   if (a) {
     const t = now - s.actAt!;
@@ -431,6 +440,8 @@ export class BotRig {
   act(act: BotAct, now: number): void { botRigAct(this.s, act, now); }
   /** What the running tool step is about (botWorkKind). */
   setWork(work: BotWork | undefined): void { this.s.work = work; }
+  /** Whether its whole body moves while it works (BOT_BUSY). */
+  setBusy(on: boolean): void { this.s.busy = on; }
   /** Doze at rest, or wake. */
   setDoze(on: boolean): void { this.s.doze = on; }
   step(now: number): BotFacePose { return botRigStep(this.s, now); }
@@ -483,20 +494,22 @@ export function botTicker(frame: (cb: (now: number) => void) => unknown, clock: 
 
 /** Something a face's path can be written to (an SVG element). */
 interface Attr { setAttribute(name: string, value: string): void }
-/** A drawn face's paths: the visor, each eye and each happy eye's arc, and what each last had. */
-export interface BotFaceNodes { visor: Attr; eyes: readonly Attr[]; smiles: readonly Attr[]; last: string[] }
+/**
+ * A drawn face's paths: each eye and each happy eye's arc, the ring under each arc where a light body has one (an eye's
+ * own ring is its stroke), and what each last had.
+ */
+export interface BotFaceNodes { eyes: readonly Attr[]; smiles: readonly Attr[]; rings?: readonly Attr[]; ring?: number; last: string[] }
 
 /** Draw a view of the face into its paths, writing only what changed (the desktop's and the site's SVG). */
 export function botFaceDraw(f: BotFaceNodes, view: BotFaceView): void {
   const n3 = (v: number) => String(+v.toFixed(3));
   const vals = [
-    botBoxPath(view.visor), botBoxPath(view.eyes[0]), botBoxPath(view.eyes[1]), n3(view.open),
+    '', botBoxPath(view.eyes[0]), botBoxPath(view.eyes[1]), n3(view.open),
     botSmilePath(view.smiles[0]), botSmilePath(view.smiles[1]), n3(view.smiles[0].w), n3(view.smiles[1].w), n3(view.smiles[0].o),
   ];
   const set = (i: number, el: Attr | undefined, name: string) => {
     if (el && f.last[i] !== vals[i]) el.setAttribute(name, vals[i]!);
   };
-  set(0, f.visor, 'd');
   set(1, f.eyes[0], 'd');
   set(2, f.eyes[1], 'd');
   if (f.last[3] !== vals[3]) for (const e of f.eyes) e.setAttribute('opacity', vals[3]!);
@@ -505,5 +518,13 @@ export function botFaceDraw(f: BotFaceNodes, view: BotFaceView): void {
   set(6, f.smiles[0], 'stroke-width');
   set(7, f.smiles[1], 'stroke-width');
   if (f.last[8] !== vals[8]) for (const s of f.smiles) s.setAttribute('opacity', vals[8]!);
+  if (f.rings?.length) {
+    const wide = (i: number) => n3(view.smiles[i]!.w + (f.ring ?? 0));
+    set(4, f.rings[0], 'd');
+    set(5, f.rings[1], 'd');
+    if (f.last[6] !== vals[6]) f.rings[0]?.setAttribute('stroke-width', wide(0));
+    if (f.last[7] !== vals[7]) f.rings[1]?.setAttribute('stroke-width', wide(1));
+    if (f.last[8] !== vals[8]) for (const r of f.rings) r.setAttribute('opacity', vals[8]!);
+  }
   f.last = vals;
 }

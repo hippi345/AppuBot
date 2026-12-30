@@ -3,8 +3,11 @@
  * `RelaySocket` it gives GatewayClient, and their limits and helpers. connect.ts tells the whole story, keeps one
  * session per room and turns a session into a fetch.
  */
-import { CONNECT_SIGN_IN_TEXT, CHANNEL_ACK_EVERY, CHANNEL_CHUNK, CHANNEL_MESSAGE_MAX, CHANNEL_VERSION, CHANNEL_WINDOW, CONNECT_RELAY_URL, Msg, SECURE_PATH, SecureChannel, ackPayload, bytesText, channelCipher, jsonBytes, parseAck, parseJsonBytes, phoneHandshake, textBytes, type ChannelMessage, type HttpRequestHead, type HttpResponseHead, type MsgKind, type PhoneHandshake, type WsCloseInfo } from '@appubot/protocol';
+import { CONNECT_SIGN_IN_TEXT, CHANNEL_ACK_EVERY, CHANNEL_CHUNK, CHANNEL_MESSAGE_MAX, CHANNEL_VERSION, CHANNEL_WINDOW, Msg, RelayAddresses, SECURE_PATH, SecureChannel, ackPayload, bytesText, channelCipher, jsonBytes, parseAck, parseJsonBytes, phoneHandshake, textBytes, type ChannelMessage, type HttpRequestHead, type HttpResponseHead, type MsgKind, type PhoneHandshake, type WsCloseInfo } from '@appubot/protocol';
 import { GatewayError } from './errors';
+
+/** The relay's addresses (protocol `CONNECT_RELAY_URLS`), shared by every session that wasn't given its own `relayUrl`. */
+export const relayAddresses = new RelayAddresses();
 
 /** An event handler slot; `any` so a platform WebSocket (whose events are its own types) fits. */
 type Handler = ((ev: any) => void) | null;
@@ -75,7 +78,7 @@ export interface RelaySessionOptions {
   cloud?: boolean;
   /** the Mac's 32-byte X25519 public key, pinned at pairing */
   macKey: Uint8Array;
-  /** default CONNECT_RELAY_URL */
+  /** the only relay address to dial; default `relayAddresses`' current one, moving on after a dial that never reached it */
   relayUrl?: string;
   /** default the global WebSocket */
   WebSocketImpl?: RelayTransportCtor;
@@ -148,6 +151,11 @@ const DIRECT_READY_TIMEOUT_MS = 5000;
  * checkpoint can't be restored (up to a few minutes): the connection waits that long for the first byte
  */
 export const CLOUD_READY_TIMEOUT_MS = 180_000;
+/**
+ * a connection begun while the computer restarts can be lost on the way with nothing said, and would be waited on for
+ * all of that time though the computer is back: after this long (then twice, four times that) another goes beside it
+ */
+export const CLOUD_SPARE_MS = 20_000;
 const OPEN_TIMEOUT_MS = 10_000;
 const IDLE_MS = 60_000;
 const REQUEST_TIMEOUT_MS = 60_000;
@@ -224,6 +232,14 @@ export function concat(parts: Uint8Array[]): Uint8Array<ArrayBuffer> {
   return out;
 }
 
+/** Close a transport nobody listens to any more. */
+function hangUp(ws: RelayTransport): void {
+  // `onerror` stays: closing a socket that is still connecting raises an 'error' on it, and with `ws` (the desktop
+  // and server apps) one nobody handles is thrown, which ends the process
+  ws.onmessage = ws.onclose = ws.onopen = null;
+  try { ws.close(1000); } catch { /* ignore */ }
+}
+
 export class RelaySession {
   state: 'connecting' | 'ready' | 'closed' = 'connecting';
   /** why it closed (null while open, or closed by `close()` before anything failed) */
@@ -238,7 +254,13 @@ export class RelaySession {
   readonly directUrl: string | null;
   private readonly words: Words;
   private ws: RelayTransport | null = null;
+  /** a cloud computer's second connection, dialled while the first has no answer: it takes over if it opens */
+  private spare: RelayTransport | null = null;
+  private spareTimer: ReturnType<typeof setTimeout> | null = null;
   private relayJoined = false;
+  /** a socket was made, and whether it opened (DNS, TLS and the upgrade went through: a failure from then on isn't the address's) */
+  private dialled = false;
+  private reached = false;
   private handshake: PhoneHandshake<boolean> | null = null;
   private channel: SecureChannel<boolean> | null = null;
   /** the Mac's reply is being checked (an asynchronous cipher): what comes meanwhile waits for it, in order */
@@ -261,13 +283,15 @@ export class RelaySession {
   private rejectReady!: (e: Error) => void;
   private closeHandlers = new Set<(s: RelaySession) => void>();
   everReady = false;
+  /** it closed without ever reaching the relay at its address, and the next session dials another */
+  addressFailed = false;
   private readonly opts: RelaySessionOptions;
 
   constructor(opts: RelaySessionOptions) {
     this.opts = opts;
     this.connectId = opts.direct ? '' : opts.connectId ?? '';
     this.macKey = opts.macKey;
-    this.relayUrl = (opts.relayUrl ?? CONNECT_RELAY_URL).replace(/\/+$/, '');
+    this.relayUrl = opts.relayUrl ? opts.relayUrl.replace(/\/+$/, '') : relayAddresses.url;
     this.directUrl = opts.direct ?? null;
     this.words = !this.directUrl ? RELAY_WORDS : opts.cloud ? CLOUD_WORDS : opts.overTailscale ? TAILSCALE_WORDS : DIRECT_WORDS;
     this.ready = new Promise<void>((resolve, reject) => { this.resolveReady = resolve; this.rejectReady = reject; });
@@ -410,12 +434,23 @@ export class RelaySession {
       this.fail(new GatewayError('connect_failed', `${this.words.unreachable}: ${e instanceof Error ? e.message : String(e)}`));
       return;
     }
+    this.dialled = true;
+    this.arm(this.readyTimeoutMs, this.words.noAnswer);
+    this.listen(ws);
+    ws.onopen = () => {
+      if (this.ws !== ws) return;
+      this.reached = true;
+      // straight to the Mac there is no relay to put us through: the hello goes as soon as the socket is open
+      if (this.directUrl && !this.relayJoined) this.joined();
+    };
+    if (this.opts.cloud) this.spareAfter(CLOUD_SPARE_MS);
+  }
+
+  /** This transport is the session's: what it brings and its end. */
+  private listen(ws: RelayTransport) {
     this.ws = ws;
     ws.binaryType = 'arraybuffer';
-    this.arm(this.readyTimeoutMs, this.words.noAnswer);
-    // straight to the Mac there is no relay to put us through: the hello goes as soon as the socket is open
-    if (this.directUrl) ws.onopen = () => { if (this.ws === ws && !this.relayJoined) this.joined(); };
-    ws.onmessage = (ev: { data: unknown }) => this.onData(ev.data);
+    ws.onmessage = (ev: { data: unknown }) => { this.reached = true; this.onData(ev.data); };
     ws.onerror = () => { /* onclose follows */ };
     ws.onclose = (ev: { code?: number; reason?: string }) => {
       if (this.ws !== ws) return;
@@ -427,6 +462,47 @@ export class RelaySession {
       else if (ev?.code === CLOSE_TRY_AGAIN && !this.directUrl) this.fail(new GatewayError('busy', RELAY_BUSY_MESSAGE));
       else this.fail(new GatewayError('connect_failed', `Couldn’t reach your computer ${this.words.via}${reason ? ` (${reason})` : ''}`));
     };
+  }
+
+  /**
+   * A cloud computer that hasn't answered by then is dialled again beside the first connection, which stays: it may be
+   * the one held while the computer wakes. The one that opens carries the session on, within the same wait.
+   */
+  private spareAfter(ms: number) {
+    this.spareTimer = setTimeout(() => {
+      this.spareTimer = null;
+      if (this.state !== 'connecting') return;
+      this.dropSpare();
+      const WS = this.opts.WebSocketImpl ?? (globalThis as unknown as { WebSocket: RelayTransportCtor }).WebSocket;
+      try {
+        const ws = this.spare = new WS(this.directUrl!);
+        ws.onerror = () => { /* onclose follows */ };
+        ws.onclose = () => { if (this.spare === ws) this.spare = null; };
+        ws.onopen = () => {
+          if (this.spare !== ws || this.state !== 'connecting' || this.finishing) return;
+          const old = this.ws;
+          this.spare = null;
+          this.handshake?.abandon();
+          this.listen(ws);
+          if (old) hangUp(old);
+          this.reached = true;
+          this.hello();
+        };
+      } catch { /* the first connection is still waited on */ }
+      this.spareAfter(ms * 2);
+    }, ms);
+  }
+
+  private endSpare() {
+    if (this.spareTimer) clearTimeout(this.spareTimer);
+    this.spareTimer = null;
+    this.dropSpare();
+  }
+
+  private dropSpare() {
+    const ws = this.spare;
+    this.spare = null;
+    if (ws) hangUp(ws);
   }
 
   private arm(ms: number, message: string) {
@@ -512,21 +588,26 @@ export class RelaySession {
 
   /** The relay put us through to the Mac (or the direct socket opened): say hello, then wait for its READY. */
   private joined() {
+    if (this.hello()) this.arm(this.readyTimeoutMs, `Your computer didn’t answer ${this.words.via}`);
+  }
+
+  private hello(): boolean {
     this.relayJoined = true;
     this.handshake = phoneHandshake(this.macKey, channelCipher());
     try {
       this.ws?.send(this.handshake.hello);
     } catch (e) {
       this.fail(new GatewayError('connect_failed', `Couldn’t reach your computer ${this.words.via}: ${String(e)}`));
-      return;
+      return false;
     }
-    this.arm(this.readyTimeoutMs, `Your computer didn’t answer ${this.words.via}`);
+    return true;
   }
 
   private becomeReady() {
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
     this.state = 'ready';
+    this.endSpare();
     this.everReady = true;
     this.resolveReady();
     for (const s of [...this.waiting]) this.startSocket(s);
@@ -720,6 +801,11 @@ export class RelaySession {
 
   private fail(err: GatewayError, quiet = false) {
     if (this.state === 'closed') return;
+    // the relay never answered at this address (no DNS answer, no TLS, timed out): the next session dials its other one
+    if (this.dialled && !this.reached && !this.directUrl && !this.opts.relayUrl && relayAddresses.urls.length > 1) {
+      relayAddresses.failed(this.relayUrl);
+      this.addressFailed = true;
+    }
     this.state = 'closed';
     if (!quiet) this.error = err;
     this.opts.log?.(this.directUrl ? 'direct session closed' : 'relay session closed', this.label, err.code, err.message);
@@ -737,10 +823,8 @@ export class RelaySession {
     this.outbox.clear();
     const ws = this.ws;
     this.ws = null;
-    if (ws) {
-      ws.onmessage = ws.onclose = ws.onerror = ws.onopen = null;
-      try { ws.close(1000); } catch { /* ignore */ }
-    }
+    if (ws) hangUp(ws);
+    this.endSpare();
     this.rejectReady(err);
     const reqs = [...this.requests.values()];
     this.requests.clear();

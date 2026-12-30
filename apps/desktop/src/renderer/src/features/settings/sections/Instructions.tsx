@@ -1,4 +1,4 @@
-// Settings › Global › Instructions: instructions for every bot on this computer (`settings.globalInstructions`). They
+// Settings › Instructions: instructions for every bot on this computer (`settings.globalInstructions`). They
 // go into each bot's generated CLAUDE.md/AGENTS.md before the bot's own, so a bot's own can refine them; saving
 // regenerates every bot's file and its agents pick the change up at their next turn (the core's BotsService).
 // Drawn in the code view's card like every Markdown field (components/ui MarkdownEditor), the count and the buttons
@@ -9,10 +9,13 @@ import { Button, MarkdownEditor } from '../../../components/ui';
 import { useStore } from '../../../lib/store';
 import { useT } from '../../../lib/i18n';
 import { SectionLoading, SettingsGroup, updateSettings } from './shared';
+import { useCloudLink } from '../../cloud/cloudClient';
+import { aboutYouHere } from '../aboutYouHere';
+import { AboutYouEditor } from './AboutYou';
 
 export { GLOBAL_INSTRUCTIONS_MAX };
 
-/** The editor alone, its section label above it (Settings › Global). */
+/** The editor alone, its section label above it. */
 export function InstructionsEditor({ title }: { title: string }) {
   const t = useT();
   const saved = useStore((s) => s.settings?.globalInstructions);
@@ -58,5 +61,18 @@ export function InstructionsEditor({ title }: { title: string }) {
         )}
       />
     </SettingsGroup>
+  );
+}
+
+/** Settings › Instructions: what every bot knows about you (ABOUT-YOU.md), then the instructions every bot gets before its own. */
+export function InstructionsSection() {
+  const t = useT();
+  // who this is comes with the connection
+  useCloudLink((s) => s.conn);
+  return (
+    <div className="space-y-6">
+      {aboutYouHere() ? <AboutYouEditor title={t('settings.page.about-you')} /> : null}
+      <InstructionsEditor title={t('settings.page.instructions')} />
+    </div>
   );
 }

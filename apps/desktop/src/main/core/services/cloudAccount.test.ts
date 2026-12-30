@@ -79,13 +79,18 @@ describe('the cloud account', () => {
     // signed out, the plans still show (the catalog is public)
     expect(await acc.status()).toMatchObject({ signedIn: false, paired: false, catalog: { plans: [{ id: 'starter' }, { id: 'pro' }, { id: 'max' }, { id: 'ultra' }] } });
     await expect(acc.checkout({ plan: 'starter', interval: 'monthly' })).rejects.toMatchObject({ code: 'signed_out' });
-    const { url, state } = await acc.startSignIn();
+    const { url, state: first } = await acc.startSignIn();
     expect(opened).toEqual([url]);
     const q = new URL(url).searchParams;
     expect(url.startsWith('https://cloud.test/sign-in?')).toBe(true);
     expect(q.get('challenge')).toMatch(/^[A-Za-z0-9_-]{43}$/);
     expect(q.get('redirect')).toBe('appubot://cloud/signed-in');
-    expect(q.get('state')).toBe(state);
+    expect(q.get('state')).toBe(first);
+    mac.ctx.deps.cloudSignInReturn = 'appubot-dev://cloud/signed-in';
+    const dev = await acc.startSignIn();
+    expect(new URL(dev.url).searchParams.get('redirect')).toBe('appubot-dev://cloud/signed-in');
+    mac.ctx.deps.cloudSignInReturn = undefined;
+    const { state } = await acc.startSignIn();
     expect((await acc.status()).signingIn).toBe(true);
     await expect(acc.finishSignIn({ code: 'c', state: 'not-it' })).rejects.toMatchObject({ code: 'sign_in_failed' });
     const view = await acc.finishSignIn({ code: 'the-code', state });
@@ -106,6 +111,8 @@ describe('the cloud account', () => {
     const coded = await acc.checkout({ plan: 'pro', interval: 'monthly', code: 'FRIENDS' });
     expect(coded.checkoutUrl).toContain('/checkout/pro:monthly?code=FRIENDS');
     await expect(acc.portal()).rejects.toMatchObject({ code: 'no_subscription' });
+    // the checkout would put it back to being set up three seconds in, while a later test pairs with it
+    fake.settle();
     fake.set('running');
     const v = await acc.status(true);
     expect(v.computer).toMatchObject({ state: 'running', awake: { used: 37.5 }, plan: { id: 'pro', name: 'Pro', interval: 'monthly', shape: { cpu: 4, memory: 8, disk: 20 } }, computer: { hostName: 'AppuBot Cloud', shape: { memory: 8 }, recentWakes: expect.any(Array) } });
@@ -196,6 +203,23 @@ describe('the cloud account', () => {
     expect(await acc.signOut()).toEqual({ ok: true });
     expect(fake.requests.at(-1)).toMatchObject({ method: 'POST', path: '/auth/signout' });
     expect((await acc.status()).signedIn).toBe(false);
+  });
+
+  it('deletes the account only where the backend offers it, then forgets the session here', async () => {
+    const acc = mac.services.cloudAccount;
+    fake.set('running');
+    const { state } = await acc.startSignIn();
+    await acc.finishSignIn({ code: 'c-del', state });
+    expect((await acc.refresh()).account?.canDelete).toBeUndefined();
+    await expect(acc.deleteAccount()).rejects.toBeTruthy();
+    expect((await acc.status()).signedIn).toBe(true);
+    fake.offerDelete(true);
+    expect((await acc.refresh()).account?.canDelete).toBe(true);
+    expect(await acc.deleteAccount()).toEqual({ ok: true });
+    expect(fake.requests.at(-1)).toMatchObject({ method: 'POST', path: '/account/delete', body: { confirm: 'delete' } });
+    expect((await acc.status()).signedIn).toBe(false);
+    expect(existsSync(join(root, 'mac', 'data', 'cloud-account.json'))).toBe(false);
+    fake.offerDelete(false);
   });
 
   it('pairs in its old place after signing out and in again, and a full cloud computer’s refusal has a code of its own', async () => {

@@ -12,7 +12,7 @@ import { pathToFileURL } from 'node:url';
 import { Notification, app, nativeImage, powerMonitor, safeStorage, shell } from 'electron';
 import { onLocaleChange } from '@appubot/chat-core';
 import { createAgentRuntime } from '@appubot/agent-runtime';
-import { computerUseSupported } from '@appubot/protocol';
+import { CLOUD_SIGNED_IN_LINK, computerUseSupported } from '@appubot/protocol';
 import { createCore, type Core } from './core/app';
 import type { CorePaths, ImageCodec } from './core/context';
 import type { VoiceRuntime } from './core/services/voice';
@@ -23,7 +23,7 @@ import { agentCursorSupported, createAgentCursorHost } from './electron/agentCur
 import { createControlBarHost } from './electron/controlBar';
 import { decodeAudio } from './electron/audioDecode';
 import { ANALYTICS, VERSION_POLICY_URL, createAppUpdaterHost } from './electron/appUpdater';
-import { registerDeepLinks } from './electron/deeplinks';
+import { ownLink, registerDeepLinks, schemePlan } from './electron/deeplinks';
 import { setCloudLinksCore } from './electron/cloudLinks';
 import { createInputWatchHost } from './electron/inputWatch';
 import { openExternalSafe, openInTerminal, registerIpc } from './electron/ipc';
@@ -40,7 +40,7 @@ import { voiceBarBot } from './electron/voiceBar';
 import { loginItem, notificationAccess, openedAtLogin, requestNotifications } from './electron/systemAccess';
 import { createTray } from './electron/tray';
 import { startFloating } from './electron/floatingViews';
-import { startAppIcon } from './electron/appIcon';
+import { startDockIcon } from './electron/appIcon';
 import { computerName, onComputerName } from './electron/computerName';
 import { createMainWindow, isQuitting, mainWindow, markQuitting, onFirstHide, onMainWindow, showChat, showMainWindow, showSettings, showWorkflow } from './electron/window';
 import { traceMark } from './core/startupTrace';
@@ -79,6 +79,9 @@ if (process.platform === 'win32') app.setAppUserModelId(BUNDLE_ID);
 /** macOS permissions whose stale entry was already dropped this run (requestCuaPermissions) */
 const tccReset = new Set<'accessibility' | 'screenRecording'>();
 process.env.APPUBOT_VERSION = app.getVersion();
+/** the scheme of the links this build answers (deeplinks.ts); the preload hands it to the window */
+const LINK_SCHEME = schemePlan(app.isPackaged, process.platform).scheme;
+process.env.APPUBOT_LINK_SCHEME = LINK_SCHEME;
 // An isolated instance (dev harness) gets its own Electron profile, and with it its own single-instance lock.
 if (process.env.APPUBOT_DATA_DIR) app.setPath('userData', join(process.env.APPUBOT_DATA_DIR, 'electron'));
 
@@ -132,7 +135,8 @@ function agentApart(): { apart?: { launcher: string } } {
 
 /**
  * The sherpa-onnx addon for this OS and chip (an optional dependency: pnpm installs only this platform's package),
- * loaded by the voice host with dlopen, so packaged it is the app.asar.unpacked copy.
+ * loaded by the voice host with dlopen, so packaged it is the app.asar.unpacked copy. On an Apple-silicon Mac, also
+ * Caramel-2's module: packaged in Resources/caramel, else as native/caramel/build.sh leaves it.
  */
 function voiceRuntime(): VoiceRuntime {
   const os = process.platform === 'darwin' ? 'darwin' : process.platform === 'win32' ? 'win' : process.platform === 'linux' ? 'linux' : null;
@@ -141,7 +145,12 @@ function voiceRuntime(): VoiceRuntime {
   if (!os || !arch) return { get error() { return t('main.voiceRuntime.needs64bit'); } };
   if (os === 'win' && arch === 'arm64') return { get error() { return t('main.voiceRuntime.windowsArm'); } };
   try {
-    return { addonPath: unpacked(createRequire(__filename).resolve(`sherpa-onnx-${os}-${arch}/sherpa-onnx.node`)) };
+    const addonPath = unpacked(createRequire(__filename).resolve(`sherpa-onnx-${os}-${arch}/sherpa-onnx.node`));
+    if (os !== 'darwin' || arch !== 'arm64') return { addonPath };
+    const caramelPath = app.isPackaged
+      ? join(process.resourcesPath, 'caramel', 'caramel.node')
+      : join(app.getAppPath(), '..', '..', 'native', 'caramel', '.build', 'out', 'caramel.node');
+    return { addonPath, ...(existsSync(caramelPath) ? { caramelPath } : {}) };
   } catch {
     return { get error() { return t('main.voiceRuntime.runtimeMissing'); } };
   }
@@ -192,7 +201,7 @@ async function main(): Promise<void> {
   let core: Core | null = null;
   let stopping = false;
   let stopFloating: (() => void) | null = null;
-  let stopAppIcon: (() => void) | null = null;
+  let stopDockIcon: (() => void) | null = null;
 
   app.on('second-instance', () => showMainWindow());
   app.on('activate', () => showMainWindow());
@@ -216,7 +225,7 @@ async function main(): Promise<void> {
     stopping = true;
     mainWindow()?.hide();
     stopFloating?.();
-    stopAppIcon?.();
+    stopDockIcon?.();
     const c = core;
     void Promise.race([c.stop(), new Promise((r) => setTimeout(r, 8000))]).finally(() => {
       core = null;
@@ -323,6 +332,7 @@ async function main(): Promise<void> {
     // dev only: a fake AppuBot Cloud backend in this process, never in the packaged app
     ...(!app.isPackaged && process.env.APPUBOT_CLOUD_FAKE ? { cloudFake: { state: process.env.APPUBOT_CLOUD_FAKE } } : {}),
     ...(process.env.APPUBOT_CLOUD_URL ? { cloudBackendUrl: process.env.APPUBOT_CLOUD_URL } : {}),
+    cloudSignInReturn: ownLink(CLOUD_SIGNED_IN_LINK, LINK_SCHEME),
     // pairing a phone and AppuBot Connect need this computer signed in to AppuBot (dev scripts that pair without an
     // account: APPUBOT_PAIR_WITHOUT_ACCOUNT=1, never in the packaged app)
     accountRequired: app.isPackaged || process.env.APPUBOT_PAIR_WITHOUT_ACCOUNT !== '1',
@@ -390,9 +400,9 @@ async function main(): Promise<void> {
   stopFloating = startFloating(core, log);
   // Windows and Linux: closing the window hides it to the tray; the first time, a notification says so
   onFirstHide(stillRunningHint);
-  // the icon picked in Settings › Appearance (a dev run's Dock gets our icon, not Electron's); packaged, the default
-  // is the bundle's own. After the window: setting the Dock's takes ~60ms
-  stopAppIcon = startAppIcon(core);
+  // the Dock icon turns dark with the system where the bundle's own icon can't (macOS before 26; a dev run's Dock gets
+  // our icon, not Electron's). After the window: setting the Dock's takes ~60ms
+  stopDockIcon = startDockIcon();
   // first launch (macOS hasn't asked yet): ask for notifications once the window is up, so the user sees why
   setTimeout(() => { void core?.ctx.s.notifications.askIfNotAsked().catch((e) => log.warn('asking for notifications failed', errMsg(e))); }, 2500);
   // Windows logoff or shutdown: Electron sends no before-quit and Windows ends the process shortly, so the window may

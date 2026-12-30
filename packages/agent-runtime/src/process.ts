@@ -64,6 +64,7 @@ import { capturedUrl, quirksFor } from './quirks';
 import { elicitationFields } from './elicitation';
 import type {
   CreateSessionOptions,
+  Hands,
   McpServer,
   PermissionAsk,
   PromptBlock,
@@ -257,6 +258,8 @@ export class AgentSession {
     private readonly opts: CreateSessionOptions,
     private readonly hooks: RuntimeHooks,
     private readonly events: AgentSessionEvents,
+    /** where its commands and files are, when not here */
+    private readonly hands?: Hands,
   ) {
     this.approvals = !hasPermissionModes(spec.id);
     this.flavor = acpModelFlavor(spec);
@@ -282,6 +285,7 @@ export class AgentSession {
       env: spawnSpec.env,
       ...(spawnSpec.runAs ? { runAs: spawnSpec.runAs } : {}),
       ...(spawnSpec.launcher ? { launcher: spawnSpec.launcher } : {}),
+      ...(this.hands ? { hands: this.hands } : {}),
       onOutput: (terminalId, chunk) => {
         this.assembler.appendTerminalOutput(terminalId, chunk);
         this.emitOp({ op: 'terminal_output', terminalId, chunk });
@@ -431,7 +435,7 @@ export class AgentSession {
       const mcpServers = toAcpMcpServers(this.opts.mcpServers ?? [], init.agentCapabilities?.mcpCapabilities, (msg) => this.hooks.log('warn', `[${this.spec.id}] ${msg}`));
 
       // what this agent's sessions start with beyond plain ACP (Claude Code: its model catalog)
-      const sessionMeta = providerSessionMeta(this.spec, this.opts.sessionSettings, this.opts.floorHook);
+      const sessionMeta = providerSessionMeta(this.spec, this.opts.sessionSettings, this.opts.floorHook, this.hands?.start?.claudeOptions);
       const meta = sessionMeta ? { _meta: sessionMeta } : {};
       let modes: SessionModeState | null | undefined;
       let configOptions: SessionConfigOption[] | null | undefined;
@@ -921,7 +925,8 @@ export class AgentSession {
   }
 
   private async readTextFile(params: ReadTextFileRequest): Promise<ReadTextFileResponse> {
-    const text = await readFile(params.path, 'utf8');
+    const files = this.hands ?? this.hooks.files;
+    const text = files ? await files.readText(params.path) : await readFile(params.path, 'utf8');
     if (params.line == null && params.limit == null) return { content: text };
     const lines = text.split('\n');
     const start = Math.max(0, (params.line ?? 1) - 1);
@@ -930,6 +935,8 @@ export class AgentSession {
   }
 
   private async writeTextFile(params: WriteTextFileRequest): Promise<WriteTextFileResponse> {
+    const files = this.hands ?? this.hooks.files;
+    if (files) { await files.writeText(params.path, params.content); return {}; }
     await mkdir(dirname(params.path), { recursive: true });
     await writeFile(params.path, params.content, 'utf8');
     return {};
@@ -1293,6 +1300,7 @@ export class AgentSession {
       await Promise.race([this.exitPromise, new Promise((r) => setTimeout(r, 4000))]);
       clearTimeout(timer);
     }
+    this.hands?.close?.();
     this.info.state = 'closed';
     if (emit) this.emitState();
   }
@@ -1307,6 +1315,7 @@ export class AgentSession {
     this.exited = true;
     this.resolveExit({ code, signal });
     this.terminals.releaseAll();
+    this.hands?.close?.();
     for (const c of [...this.pendingPermissionCancels]) c();
     if (!this.closing && this.info.state !== 'closed') {
       this.info.state = 'error';

@@ -41,12 +41,12 @@ function SourceChip({ id, name, on, onPick }: { id: string; name: string; on: bo
       aria-checked={on}
       onClick={onPick}
       className={cn(
-        'ab-press ab-pill squircle flex h-12 min-w-0 items-center gap-2.5 rounded-control-lg px-2.5 text-start outline-none focus-visible:shadow-[0_0_0_2px_var(--ab-ring)]',
+        'ab-press ab-pill squircle flex h-12 min-w-0 items-center gap-2.5 rounded-control-lg px-2.5 text-start outline-none',
         on ? 'bg-[color-mix(in_srgb,var(--ab-accent)_10%,var(--ab-surface-2))] shadow-[inset_0_0_0_2px_var(--ab-accent)]' : 'bg-surface-2 hover:bg-surface-3',
       )}
     >
       <ImportLogo id={id} name={name} />
-      <span className="min-w-0 truncate text-ui font-semibold tracking-ui text-fg">{name}</span>
+      <span className="min-w-0 truncate text-ui font-medium tracking-ui text-fg">{name}</span>
     </button>
   );
 }
@@ -158,7 +158,7 @@ export function ImportSection() {
 
   return (
     <div className="space-y-6">
-      <SettingsGroup title={t('prefs.import.from')} bare>
+      <SettingsGroup title={t('settings.page.import')} bare>
         <div role="radiogroup" aria-label={t('prefs.import.assistant')} className="grid grid-cols-[repeat(auto-fill,minmax(164px,1fr))] gap-2">
           {IMPORT_SOURCES.map((s) => <SourceChip key={s.id} id={s.id} name={s.name} on={s.id === sourceId} onPick={() => setSourceId(s.id)} />)}
         </div>
@@ -219,7 +219,7 @@ export function ImportSection() {
             })}
           </SettingsCard>
           {file.notes.length ? (
-            <ul className="space-y-1 px-1 text-note leading-normal text-muted">
+            <ul className="space-y-1 px-1 text-note text-muted">
               {file.notes.map((n, i) => <li key={i} className="flex items-start gap-1.5"><Icon icon={AlertTriangle} size={12} className="mt-[3px] shrink-0 text-warning" />{n}</li>)}
             </ul>
           ) : null}

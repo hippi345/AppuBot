@@ -30,7 +30,7 @@ function BotsList({ toolkit: t }: { toolkit: AppToolkit }) {
           );
         })}
       </ul>
-      <p className="hairline-t mt-[5px] px-2.5 pt-2 pb-1.5 text-note leading-snug text-muted">{tr('apps.access.newBots')}</p>
+      <p className="hairline-t mt-[5px] px-2.5 pt-2 pb-1.5 text-note text-muted">{tr('apps.access.newBots')}</p>
     </div>
   );
 }
@@ -53,7 +53,7 @@ export function BotAccess({ toolkit: t }: { toolkit: AppToolkit }) {
           onClick={() => setOpen((o) => !o)}
           className={cn(
             'no-drag ab-pill -ms-1.5 flex h-[22px] max-w-full min-w-0 items-center gap-1.5 rounded-md px-1.5 text-start text-copy hover:bg-surface-2',
-            'focus-visible:outline-none focus-visible:shadow-[inset_0_0_0_2px_var(--ab-ring)]',
+            'focus-visible:outline-none',
             open && 'bg-surface-2',
           )}
         >

@@ -1,12 +1,14 @@
 import { useEffect } from 'react';
 import type { Settings } from '@appubot/protocol';
-import { Badge, Button, Switch } from '../../../components/ui';
-import { IS_MAC, PLATFORM } from '../../../lib/platform';
+import { Badge, Switch } from '../../../components/ui';
+import { PLATFORM } from '../../../lib/platform';
 import { machineParams, t, useT } from '../../../lib/i18n';
-import { ui, useStore } from '../../../lib/store';
+import { useStore } from '../../../lib/store';
 import { refreshComputerStatus } from '../../computer/PermissionRows';
-import { PERMISSIONS_TITLE, WORK_IN_BACKGROUND_TITLE, settingAnchorId } from '../nav';
+import { WORK_IN_BACKGROUND_TITLE } from '../nav';
+import { ComputerPermissionsGroup } from './Permissions';
 import { useCloudLacks } from '../../cloud/useCloudLacks';
+import { useDevicesCloud } from '../../devices/devicesPage';
 import { InfoRow, SectionLoading, SettingRow, SettingsGroup, updateSettings } from './shared';
 
 type ComputerSettings = Settings['computer'];
@@ -24,24 +26,25 @@ export function ComputerUseSection() {
   const status = useStore((s) => s.computer);
   // the cloud computer draws no cursor and has no system permissions to give (SystemInfo.cloud)
   const lacks = useCloudLacks();
+  // a computer there is made as a bot needs it: none up is no fault, and its screen is watched another way
+  const onDemand = useDevicesCloud();
 
   useEffect(() => { void refreshComputerStatus(); }, []);
 
   if (!settings) return <SectionLoading />;
-  // Input Monitoring is only for Teach mode, so it counts once it's known to be missing
-  const p = status?.permissions;
-  const allGranted = !!p && p.accessibility && p.screenRecording && p.inputMonitoring !== false;
   const c = settings.computer;
 
   return (
     <div className="space-y-6">
-      <SettingsGroup title={t('prefs.computer.control')}>
+      <SettingsGroup>
         <SettingRow title={t('prefs.computer.allow')} description={t('prefs.computer.allow.desc')}>
           <Switch label={t('prefs.computer.allow')} checked={c.enabled} onChange={(enabled) => updateComputer(c, { enabled })} />
         </SettingRow>
-        <SettingRow title={t('prefs.computer.liveView')} description={t('prefs.computer.liveView.desc')}>
-          <Switch label={t('prefs.computer.liveView')} checked={c.liveView} disabled={!c.enabled} onChange={(liveView) => updateComputer(c, { liveView })} />
-        </SettingRow>
+        {onDemand ? null : (
+          <SettingRow title={t('prefs.computer.liveView')} description={t('prefs.computer.liveView.desc')}>
+            <Switch label={t('prefs.computer.liveView')} checked={c.liveView} disabled={!c.enabled} onChange={(liveView) => updateComputer(c, { liveView })} />
+          </SettingRow>
+        )}
         {/* your AppuBot computer: the bots always work on its real screen (it is theirs); people step in with live view's Take control */}
         {lacks.background ? null : (
           <SettingRow title={WORK_IN_BACKGROUND_TITLE} description={t('prefs.computer.background.desc', machineParams())}>
@@ -58,19 +61,9 @@ export function ComputerUseSection() {
         </SettingRow>
       </SettingsGroup>
 
-      {/* both only show while something needs fixing: a missing permission (granted in About), or no backend */}
-      {!allGranted && !lacks.permissions ? (
-        <SettingsGroup>
-          <SettingRow
-            title={IS_MAC ? t('prefs.computer.permissionsNeeded') : t('prefs.computer.appAccess')}
-            description={IS_MAC ? t('prefs.computer.permissionsNeeded.desc') : t('prefs.computer.appAccess.desc')}
-          >
-            <Button size="sm" variant="secondary" onClick={() => ui.openSettings('permissions', settingAnchorId(PERMISSIONS_TITLE))}>{t('prefs.computer.openPermissions')}</Button>
-          </SettingRow>
-        </SettingsGroup>
-      ) : null}
+      <ComputerPermissionsGroup />
 
-      {status && !status.available ? <SettingsGroup title={t('prefs.computer.status')}>
+      {status && !status.available && !onDemand ? <SettingsGroup title={t('prefs.computer.status')}>
         <InfoRow label={t('prefs.computer.backend')}>
           {status ? t(BACKEND_LABEL[status.backend]) : '-'}
         </InfoRow>

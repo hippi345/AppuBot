@@ -1,8 +1,9 @@
 /** RPC method table + role gating + hello snapshot. */
 import type { z } from 'zod';
-import { ACP_REGISTRY, HEY_APPU_SETTINGS_DEFAULTS, VOICE_PCM_RATE, computerUseSupported, heyAppuIdle, providerBase, stripCitations, type MethodName, type MethodResult, type Methods, type Snapshot } from '@appubot/protocol';
+import { ACP_REGISTRY, HEY_APPU_SETTINGS_DEFAULTS, VOICE_PCM_RATE, computerUseSupported, heyAppuIdle, heyAppuOn, providerBase, stripCitations, type MethodName, type MethodResult, type Methods, type Snapshot, type Thread } from '@appubot/protocol';
 import type { AgentContext, Role } from './auth';
 import type { CoreCtx } from './context';
+import { checked, personFor, seesChat, seesFile } from './memberAccess';
 import { RpcError } from './util';
 import { t } from './i18n';
 import { controlKey, type Watcher } from './services/liveView';
@@ -71,8 +72,8 @@ const LIMITED_ALLOWED = new Set<MethodName>([
   'liveCall.status', 'liveCall.start', 'liveCall.speak', 'liveCall.stop',
 ]);
 const AGENT_ALLOWED = new Set<MethodName>([
-  'agent.ask', 'agent.askForm', 'agent.say', 'agent.notify', 'agent.setTheme', 'agent.sendFile', 'agent.showPage', 'agent.createDocument', 'agent.queryData', 'agent.showDashboard', 'agent.dashboard.list', 'agent.dashboard.set', 'agent.dashboard.remove', 'agent.transcribe', 'agent.speak', 'agent.remember', 'agent.memory.read', 'agent.memory.update', 'agent.memory.forget', 'agent.memory.recall',
-  'agent.saveSkill', 'agent.context', 'agent.apps.search', 'agent.apps.schemas', 'agent.apps.execute', 'agent.apps.request', 'agent.telegram.request',
+  'agent.ask', 'agent.askForm', 'agent.say', 'agent.notify', 'agent.setTheme', 'agent.sendFile', 'agent.showPage', 'agent.createDocument', 'agent.queryData', 'agent.showDashboard', 'agent.dashboard.list', 'agent.dashboard.set', 'agent.dashboard.board', 'agent.dashboard.remove', 'agent.transcribe', 'agent.speak', 'agent.remember', 'agent.memory.read', 'agent.memory.update', 'agent.memory.forget', 'agent.memory.recall',
+  'agent.saveSkill', 'agent.skills.open', 'agent.context', 'agent.apps.search', 'agent.apps.schemas', 'agent.apps.execute', 'agent.apps.request', 'agent.telegram.request',
   'agent.bots.list', 'agent.bots.get', 'agent.bots.update', 'agent.bots.history', 'agent.bots.create', 'agent.react',
   'agent.routines.list', 'agent.routines.create', 'agent.routines.update', 'agent.routines.delete',
   'agent.workflows.list', 'agent.workflows.get', 'agent.workflows.create', 'agent.workflows.update', 'agent.workflows.edit', 'agent.workflows.run', 'agent.workflows.runs',
@@ -80,7 +81,7 @@ const AGENT_ALLOWED = new Set<MethodName>([
   'agent.bots.message', 'agent.bots.broadcast', 'agent.groups.list', 'agent.groups.post', 'agent.groups.create', 'agent.goal.start', 'agent.goal.finish',
   'agent.vault.list', 'agent.vault.fill', 'agent.vault.key', 'agent.vault.request',
   'agent.connectors.tools', 'agent.connectors.call',
-  'agent.mac.list', 'agent.mac.find', 'agent.mac.fetch', 'agent.mac.put', 'agent.desktop.control',
+  'agent.mac.list', 'agent.mac.find', 'agent.mac.fetch', 'agent.mac.put', 'agent.desktop.control', 'agent.devices.list', 'agent.devices.use',
   'computer.act', 'computer.batch', 'computer.screenshot', 'computer.status', 'files.sendToDevices', 'system.ping',
   'browser.act',
 ]);
@@ -108,7 +109,7 @@ export function checkRole(method: MethodName, params: unknown, cx: CallCtx): voi
       return;
     case 'full': {
       // the Mac's AppuBot Cloud account is the Mac's own: a phone has its own account with the backend
-      if (method.startsWith('cloudAccount.') || method.startsWith('promo.')) deny();
+      if (method.startsWith('cloudAccount.') || method.startsWith('promo.') || method.startsWith('brain.')) deny();
       // a team member on the team's shared computer signs in only agent profiles of their own; the shared logins are
       // the admins' (their keys too: a member's own profile's keys are theirs to set)
       if (cx.member && MEMBER_PROFILE_METHODS.has(method)) {
@@ -213,7 +214,7 @@ export function buildHandlers(ctx: CoreCtx): Handlers {
   const s = ctx.s;
   /** the running session, or a refusal while Hey Appu is off */
   const heyAppu = (): HeyAppuSession => {
-    if (!s.settings.get().heyAppu?.enabled || !s.heyAppu) heyAppuOff();
+    if (!heyAppuOn(s.settings.get().heyAppu) || !s.heyAppu) heyAppuOff();
     return s.heyAppu!;
   };
   const heyAppuLive = (): HeyAppuLive => {
@@ -232,6 +233,8 @@ export function buildHandlers(ctx: CoreCtx): Handlers {
     const slot = on(p);
     return { ...rest, ...(slot ? { team: slot } : {}) };
   };
+  /** the chats the caller may read, where that is checked (a computer several people use) */
+  const chatsOf = (cx: CallCtx) => (checked(cx) ? (t: Thread) => seesChat(ctx, t, cx) : undefined);
   /** whose logins a device's call works with (a team member's own on a team's computer set so, §6.11; else the computer's) */
   const scopeOf = (cx: CallCtx): string => s.logins.scopeOfCall(cx);
   /** the connected apps of the caller's scope */
@@ -483,7 +486,7 @@ export function buildHandlers(ctx: CoreCtx): Handlers {
     // Hey Appu (services/heyAppu/): at rest, and refusing while it is off or its session isn't running
     'heyAppu.get': () => {
       const h = s.settings.get().heyAppu ?? HEY_APPU_SETTINGS_DEFAULTS;
-      return h.enabled && s.heyAppu ? s.heyAppu.get() : heyAppuIdle(h.enabled, h.mode);
+      return heyAppuOn(h) && s.heyAppu ? s.heyAppu.get() : heyAppuIdle(heyAppuOn(h), h.mode);
     },
     'heyAppu.warm': async () => { await heyAppu().warm(); return { ok: true as const }; },
     'heyAppu.listen': (p) => { heyAppu().listen(p.phase, p.text); return { ok: true as const }; },
@@ -640,9 +643,9 @@ export function buildHandlers(ctx: CoreCtx): Handlers {
     'connect.reset': () => s.connect.reset(),
     'pairing.cancel': () => s.devices.cancelPairing(),
 
-    'files.list': (p) => s.files.list({ threadId: p.threadId, botId: p.botId, limit: p.limit }),
-    'files.library': (p) => s.search.library(p),
-    'files.libraryPlaces': (p) => s.search.libraryPlaces(p.recentSince),
+    'files.list': (p, cx) => s.files.list({ threadId: p.threadId, botId: p.botId, limit: p.limit }, checked(cx) ? (f) => seesFile(ctx, f, cx) : undefined),
+    'files.library': (p, cx) => s.search.library(p, chatsOf(cx)),
+    'files.libraryPlaces': (p, cx) => s.search.libraryPlaces(p.recentSince, chatsOf(cx)),
     'files.picture': (p) => s.search.picture(p.messageId, p.part),
     'files.delete': (p) => s.files.remove(p.ids),
     'files.saveToDownloads': (p) => s.files.saveToDownloads(p.id),
@@ -674,23 +677,24 @@ export function buildHandlers(ctx: CoreCtx): Handlers {
     'agent.showDashboard': (p, cx) => s.documents.dashboard(agentCtx(cx), p),
     'agent.dashboard.list': (p, cx) => s.dashboard.agentList(agentCtx(cx), p.id),
     'agent.dashboard.set': (p, cx) => s.dashboard.agentSet(agentCtx(cx), p),
+    'agent.dashboard.board': (p, cx) => s.dashboard.agentBoard(agentCtx(cx), p),
     'agent.dashboard.remove': (p, cx) => s.dashboard.agentRemove(agentCtx(cx), p.id),
     'workflows.list': () => s.workflows.list(),
-    'workflows.create': (p) => s.workflows.create(p),
-    'workflows.update': (p) => s.workflows.update(p.id, p.patch, p.base),
+    'workflows.create': (p, cx) => s.workflows.create(p, { person: personFor(cx) }),
+    'workflows.update': (p, cx) => s.workflows.update(p.id, p.patch, p.base, personFor(cx)),
     'workflows.delete': (p) => s.workflows.delete(p.id),
     'workflows.versions': (p) => s.workflows.versions(p.id),
     'workflows.version': (p) => s.workflows.version(p.id, p.versionId),
-    'workflows.restore': (p) => s.workflows.restore(p.id, p.versionId),
+    'workflows.restore': (p, cx) => s.workflows.restore(p.id, p.versionId, personFor(cx)),
     'workflows.folders': () => s.workflows.folders(),
     'workflows.folder': (p) => s.workflows.folderAction(p),
-    'workflows.run': (p) => s.workflows.run(p.id, { input: p.input, dryRun: p.dryRun, from: p.from, only: p.only, replay: p.replay }),
+    'workflows.run': (p, cx) => s.workflows.run(p.id, { input: p.input, dryRun: p.dryRun, from: p.from, only: p.only, replay: p.replay, person: personFor(cx) }),
     'workflows.runs': (p) => s.workflows.runs(p.id, p.limit, p.before),
     'workflows.stop': (p) => s.workflows.cancelRun(p.runId),
-    'workflows.retry': (p) => s.workflows.retry(p.runId),
+    'workflows.retry': (p, cx) => s.workflows.retry(p.runId, personFor(cx)),
     'workflows.answer': (p) => s.workflows.answer(p),
-    'workflows.chat.get': (p) => s.workflowChat.get(p.id),
-    'workflows.chat.send': (p) => s.workflowChat.send(p),
+    'workflows.chat.get': (p, cx) => s.workflowChat.get(p.id, cx),
+    'workflows.chat.send': (p, cx) => s.workflowChat.send(p, cx),
     'workflows.chat.stop': (p) => s.workflowChat.stopReply(p.id),
     'workflows.chat.pick': (p) => s.workflowChat.pick(p.id, p.pick),
     'workflows.places': () => s.workflows.places(),
@@ -713,6 +717,7 @@ export function buildHandlers(ctx: CoreCtx): Handlers {
     'agent.memory.forget': (p, cx) => s.agentBridge.forgetMemory(agentCtx(cx), p.text),
     'agent.memory.recall': (p, cx) => s.agentBridge.recall(agentCtx(cx), p.query, p.limit),
     'agent.saveSkill': (p, cx) => s.agentBridge.saveSkill(agentCtx(cx), p.name, p.description, p.body),
+    'agent.skills.open': (p, cx) => s.agentBridge.openSkill(agentCtx(cx), p.name, p.from),
     'agent.context': (_p, cx) => s.agentBridge.context(agentCtx(cx)),
     'agent.bots.list': (_p, cx) => s.agentBridge.listBots(agentCtx(cx)),
     'agent.bots.get': (p, cx) => s.agentBridge.getBot(agentCtx(cx), p.id),
@@ -723,13 +728,13 @@ export function buildHandlers(ctx: CoreCtx): Handlers {
     'agent.routines.create': (p, cx) => s.agentBridge.createRoutine(agentCtx(cx), p),
     'agent.routines.update': (p, cx) => s.agentBridge.updateRoutine(agentCtx(cx), p.id, p.patch),
     'agent.routines.delete': (p, cx) => s.agentBridge.deleteRoutine(agentCtx(cx), p.id),
-    'agent.workflows.list': () => s.workflowTools.list(),
-    'agent.workflows.get': (p) => s.workflowTools.get(p.id),
+    'agent.workflows.list': (_p, cx) => s.workflowTools.list(agentCtx(cx)),
+    'agent.workflows.get': (p, cx) => s.workflowTools.get(agentCtx(cx), p.id),
     'agent.workflows.create': (p, cx) => s.workflowTools.create(agentCtx(cx), p),
     'agent.workflows.update': (p, cx) => s.workflowTools.update(agentCtx(cx), p.id, p.patch),
     'agent.workflows.edit': (p, cx) => s.workflowChat.edit(agentCtx(cx), p),
     'agent.workflows.run': (p, cx) => s.workflowTools.run(agentCtx(cx), p),
-    'agent.workflows.runs': (p) => s.workflowTools.runs(p.id, p.limit),
+    'agent.workflows.runs': (p, cx) => s.workflowTools.runs(agentCtx(cx), p.id, p.limit),
     'agent.library.folders': (p, cx) => s.libraryTools.folders(agentCtx(cx), p),
     'agent.library.organize': (p, cx) => s.libraryTools.organize(agentCtx(cx), p),
     'agent.bots.message': (p, cx) => s.agentBridge.messageBot(agentCtx(cx), { ...p, text: stripCitations(p.text) }),
@@ -749,6 +754,9 @@ export function buildHandlers(ctx: CoreCtx): Handlers {
     'agent.mac.fetch': (p, cx) => s.macFiles.agentFetch(agentCtx(cx), p.path),
     'agent.mac.put': (p, cx) => s.macFiles.agentPut(agentCtx(cx), p),
     'agent.desktop.control': (p, cx) => s.macFiles.agentControl(agentCtx(cx), p.op),
+    // answered by AppuBot Cloud for the bots it runs; a computer of the user's has none to offer
+    'agent.devices.list': () => { throw new RpcError('unavailable', 'Devices are for bots in AppuBot Cloud.'); },
+    'agent.devices.use': () => { throw new RpcError('unavailable', 'Devices are for bots in AppuBot Cloud.'); },
     'agent.vault.request': (p, cx) => s.vault.request(agentCtx(cx), p),
     'agent.react': (p, cx) => s.agentBridge.react(agentCtx(cx), p.emoji, p.messageId),
 
@@ -767,16 +775,18 @@ export function buildHandlers(ctx: CoreCtx): Handlers {
     'promo.use': (p) => s.promo.useBot(p.botId, p.on),
     'system.checkForUpdate': () => s.appUpdate.check(),
     'system.installUpdate': () => s.appUpdate.install(),
-    'usage.summary': (p) => s.usage.summary(p.range, p.scope, undefined, p.bot),
+    'usage.summary': (p, cx) => s.usage.summary(p.range, p.scope, undefined, p.bot, checked(cx) ? cx : undefined),
     'storage.summary': () => s.storage.summary(),
     'storage.clean': () => s.storage.clean(),
+    'storage.list': async (p, cx) => ({ entries: await s.storage.list(p.part, cx) }),
+    'storage.remove': (p, cx) => s.storage.remove(p.part, p.ids, cx),
 
     'backup.status': () => s.backup.status(),
     'backup.configure': (p) => s.backup.configure(p),
     'backup.run': () => s.backup.run(),
     'backup.delete': (p) => s.backup.delete(p.id),
-    'backup.download': (p) => s.backup.download(p.id),
-    'backup.restore': (p) => s.backup.restore(p),
+    'backup.download': (p, cx) => s.backup.download(p.id, cx),
+    'backup.restore': (p, cx) => s.backup.restore(p, cx),
 
     // the first switch-on asks for the Mac's password, so only the Mac itself can do that part
     'power.setLidClosed': (p, cx) => s.power.setLidClosed(p.on, { forgetRule: p.forgetRule, onMac: cx.role === 'owner' }),
@@ -786,6 +796,7 @@ export function buildHandlers(ctx: CoreCtx): Handlers {
     'cloudAccount.signIn': (p) => s.cloudAccount.startSignIn(p),
     'cloudAccount.finishSignIn': (p) => s.cloudAccount.finishSignIn(p),
     'cloudAccount.signOut': () => s.cloudAccount.signOut(),
+    'cloudAccount.deleteAccount': () => s.cloudAccount.deleteAccount(),
     'cloudAccount.checkout': (p) => s.cloudAccount.checkout(p),
     'cloudAccount.addComputer': (p) => s.cloudAccount.addComputer(p),
     'cloudAccount.renameComputer': (p) => s.cloudAccount.renameComputer(p.computer, p.name),
@@ -803,6 +814,13 @@ export function buildHandlers(ctx: CoreCtx): Handlers {
     'cloudAccount.pageGet': (p) => s.cloudAccount.pageGet(on(p), p.id),
     'cloudAccount.pageSet': (p) => s.cloudAccount.pageSet(on(p), p.id, p.html),
     'cloudAccount.desktopLink': (p) => s.cloudAccount.desktopLink(on(p)),
+    'cloudAccount.sandbox': (p) => s.cloudAccount.sandbox(p.team),
+    'cloudAccount.sandboxComputers': (p) => s.cloudAccount.sandboxComputers(p.team),
+    'cloudAccount.sandboxStart': ({ team, ...p }) => s.cloudAccount.sandboxStart(p, team),
+    'cloudAccount.sandboxStop': ({ team, ...p }) => s.cloudAccount.sandboxStop(p, team),
+    'cloudAccount.sandboxScreen': ({ team, ...p }) => s.cloudAccount.sandboxScreen(p, team),
+    'cloudAccount.credits': () => s.cloudAccount.credits(),
+    'cloudAccount.creditsHistory': (p) => s.cloudAccount.creditsHistory(p.cursor),
     'cloudAccount.start': (p) => s.cloudAccount.start(on(p)),
     'cloudAccount.notices': (p) => s.cloudAccount.notices(p.after, on(p)),
     'cloudAccount.accessLog': (p) => s.cloudAccount.accessLog(on(p)),
@@ -826,10 +844,35 @@ export function buildHandlers(ctx: CoreCtx): Handlers {
     'cloudAccount.serverClaimConfirm': (p) => s.cloudAccount.serverClaimConfirm(p.id, p.name),
     'cloudAccount.serverClaimCancel': (p) => s.cloudAccount.serverClaimCancel(p.id),
     'cloudAccount.serverRemove': (p) => s.cloudAccount.serverRemove(p.computer),
+    // the account's cloud brain (owner only, like the account itself)
+    'brain.view': (p) => s.cloudAccount.brain.view(p.refresh),
+    'brain.entries': async (p) => ({ entries: await s.cloudAccount.brain.entries(p.chatId) }),
+    'brain.send': (p) => s.cloudAccount.brain.send(p),
+    'brain.cancel': (p) => s.cloudAccount.brain.cancel(p.turnId),
+    'brain.task': (p) => s.cloudAccount.brain.task(p),
+    'brain.rename': (p) => s.cloudAccount.brain.rename(p.chatId, p.title),
+    'brain.delete': (p) => s.cloudAccount.brain.remove(p.chatId),
+    'brain.files': (p) => s.cloudAccount.brain.files(p.path),
+    'brain.download': (p) => s.cloudAccount.brain.download(p.path),
+    'brain.plans': () => s.cloudAccount.brain.plans(),
+    'brain.planSignIn': (p) => s.cloudAccount.brain.planSignIn(p.plan),
+    'brain.planSignInGet': (p) => s.cloudAccount.brain.planSignInGet(p.id),
+    'brain.planSignInCode': (p) => s.cloudAccount.brain.planSignInCode(p.id, p.code),
+    'brain.planSignInCancel': (p) => s.cloudAccount.brain.planSignInCancel(p.id),
+    'brain.planDisconnect': (p) => s.cloudAccount.brain.planDisconnect(p.plan),
+    // a cloud account's: this computer keeps no balance
+    'credits.get': () => { throw new RpcError('unknown_method', 'Unknown method credits.get'); },
+    'credits.history': () => { throw new RpcError('unknown_method', 'Unknown method credits.history'); },
+    'workDevices.list': () => { throw new RpcError('unknown_method', 'Unknown method workDevices.list'); },
+    'workDevices.make': () => { throw new RpcError('unknown_method', 'Unknown method workDevices.make'); },
+    'workDevices.update': () => { throw new RpcError('unknown_method', 'Unknown method workDevices.update'); },
+    'workDevices.delete': () => { throw new RpcError('unknown_method', 'Unknown method workDevices.delete'); },
+    'workDevices.wake': () => { throw new RpcError('unknown_method', 'Unknown method workDevices.wake'); },
+    'workDevices.sleep': () => { throw new RpcError('unknown_method', 'Unknown method workDevices.sleep'); },
     'cloudAccount.serverConnection': (p) => s.cloudAccount.serverConnection(p.computer),
-    'cloud.export': async () => {
+    'cloud.export': async (_p, cx) => {
       if (!ctx.deps.cloud) throw new RpcError('unsupported', t('main.handlers.exportCloudOnly'));
-      const r = await s.cloudExport.export();
+      const r = await s.cloudExport.export(cx);
       return { fileId: r.id, name: r.name, size: r.size };
     },
 
@@ -838,7 +881,7 @@ export function buildHandlers(ctx: CoreCtx): Handlers {
     'voice.models.cancel': (p) => s.voice.cancel(p.id),
     'voice.models.remove': (p) => s.voice.remove(p.id),
     'voice.prepare': (p) => s.voice.prepare(p.only),
-    'voice.transcribe': async (p) => {
+    'voice.transcribe': async (p, cx) => {
       const audio = Buffer.from(p.audio, 'base64');
       const r = await s.voice.transcribe({ audio: new Uint8Array(audio.buffer, audio.byteOffset, audio.byteLength), format: p.format, mimeType: p.mimeType, language: p.language });
       if (!p.keep) return r;
@@ -848,7 +891,7 @@ export function buildHandlers(ctx: CoreCtx): Handlers {
       const ext = p.format === 'ogg' || ogg ? 'ogg' : extForMime(p.mimeType);
       const mime = p.format === 'ogg' || ogg ? 'audio/ogg' : p.mimeType || 'application/octet-stream';
       const bytes = ogg ? encodeOggOpus(new Int16Array(audio.buffer, audio.byteOffset, audio.byteLength >> 1), VOICE_PCM_RATE) : new Uint8Array(audio.buffer, audio.byteOffset, audio.byteLength);
-      const recording = s.files.upload(bytes, `voice-${new Date().toISOString().replace(/[:.]/g, '-')}.${ext}`, mime);
+      const recording = s.files.upload(bytes, `voice-${new Date().toISOString().replace(/[:.]/g, '-')}.${ext}`, mime, undefined, personFor(cx));
       return { ...r, recording };
     },
     'voice.warm': (p) => s.voice.warm(p.only),

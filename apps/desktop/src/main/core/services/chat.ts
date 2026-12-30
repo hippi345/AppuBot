@@ -21,11 +21,13 @@ import { AGENT_IMAGE_TYPES, FollowUpsStream, agentDisplayName, approvalTitle, as
 import { elicitationContent, permissionChoice, toOfferedMode } from '@appubot/agent-runtime';
 import type { ElicitationAnswer, ElicitationAsk, PermissionAsk, PromptBlock, RuntimeHooks, SessionInfo, TurnOp } from '@appubot/agent-runtime';
 import type { CoreCtx } from '../context';
+import { notYours, resting } from '../memberAccess';
 import type { Role } from '../auth';
 import { systemDirOf } from '../context';
 import type { FileRecord } from '../store';
 import { writeFileAtomic } from '../store';
 import { errMsg, RpcError, notFound, type Logger } from '../util';
+import { userFilesOf } from '../userFiles';
 import { t, tn } from '../i18n';
 import { readsInstructionFile, renderAgentInstructions, renderInstructionsPreface, renderCleanupPrompt, renderIntroPrompt, renderMemorySavePrompt, renderThreadOpenPrompt } from './bots';
 import { buildBridgeServer, defaultBridgeLauncher, floorHookCommand } from './bridgeEnv';
@@ -313,7 +315,9 @@ export class ChatService {
       for (let i = list.length - 1; i >= 0; i--) if (list[i]!.id === messageId) return list[i];
       return undefined;
     });
+    const { userFiles } = ctx.deps;
     this.hooks = {
+      ...(userFiles ? { files: { readText: async (path) => (await userFiles.read(path)).toString('utf8'), writeText: (path, text) => userFiles.write(path, text) } } : {}),
       requestPermission: (ask) => this.onPermission(ask),
       requestInput: (ask) => this.onInput(ask),
       onTurnOp: (sid, op) => {
@@ -417,6 +421,8 @@ export class ChatService {
     }
     const thread = this.target(p);
     const bot = this.ctx.s.bots.require(thread.botId);
+    // a removed member's bot runs nothing until they are back
+    if (resting(this.ctx, bot)) throw notYours();
     const text = p.text ?? '';
     const attachments: FileRecord[] = (p.attachments ?? []).map((a) => {
       const rec = this.ctx.s.files.getRecord(a.id);
@@ -426,7 +432,8 @@ export class ChatService {
     const images = p.images ?? [];
     const parts: Part[] = [];
     if (text.trim()) parts.push({ type: 'text', text });
-    // a spoken message keeps its recording for replay; the bot gets only the words (never an attachment)
+    // a voice message keeps its recording for replay; the bot gets only the words (never an attachment). Voice mode's
+    // turns (`spoken`) send none: they keep only their words
     if (p.voice) {
       const rec = this.ctx.s.files.getRecord(p.voice.recordingId);
       if (!rec) throw notFound('File', p.voice.recordingId);
@@ -466,7 +473,7 @@ export class ChatService {
     }
 
     // a voice note from Telegram is answered in writing too: only the app's voice mode is a live conversation
-    const spoken = !!p.voice && via !== 'channel';
+    const spoken = (!!p.voice || !!p.spoken) && via !== 'channel';
     const job: Job = {
       userMsg, agentMessageId: newId('msg'), text, images, attachments, via, ...(via !== 'routine' && via !== 'bot' && !opts.waits ? { fresh: true } : {}), ...(opts.quiet ? { quiet: true } : {}), ...(spoken ? { spoken } : {}),
       ...(opts.preface ? { preface: opts.preface } : {}), ...(opts.hop !== undefined ? { hop: opts.hop } : {}),
@@ -516,6 +523,7 @@ export class ChatService {
   }
 
   private start(threadId: string, job: Job): void {
+    if (resting(this.ctx, this.ctx.s.bots.get(this.ctx.s.threads.get(threadId)?.botId ?? ''))) { this.markUnread(threadId, job); return; }
     const run = this.run(threadId);
     if (this.closing || run.held) { run.queue.push(job); return; }
     if (!run.inflight) { void this.runTurn(run, job); return; }
@@ -927,10 +935,12 @@ export class ChatService {
       run.needsPreface = false;
       // a fresh session: the thread's recent turns when it had some (its own session was lost; a new thread has
       // none, and a turn of AppuBot's own has no message to put them before), and the bot's memory first of all
-      convo = job.userMsg && conversationPreface(threads.conversationBefore(thread, job.userMsg), { botName: bot.name });
+      convo = job.userMsg && conversationPreface(threads.conversationBefore(thread, job.userMsg), { botName: bot.name, fileIds: !!this.ctx.deps.cloud });
       if (convo) blocks.unshift({ type: 'text', text: convo });
       // a long memory is cut to what this first message needs (what it says, before anything is put in front of it)
       const memory = await this.ctx.s.bots.memoryPreface(bot, job.userMsg ? job.text : undefined);
+      // stopped meanwhile: the agent runs nothing yet, so Stop had nothing to end there. The next message opens the session
+      if (run.cancelled) { run.needsPreface = true; return undefined; }
       if (memory) blocks.unshift({ type: 'text', text: memory });
     }
     // what it missed of its own chat: tasks handed to other bots there with @Name, and their answers (the recent
@@ -1119,7 +1129,9 @@ export class ChatService {
     if (!held) return;
     clearTimeout(held.timer);
     run.held = undefined;
-    if (!this.ctx.s.threads.get(run.threadId)) return;
+    const thread = this.ctx.s.threads.get(run.threadId);
+    if (!thread) return;
+    if (resting(this.ctx, this.ctx.s.bots.get(thread.botId))) { this.ctx.s.threads.update(thread.id, { held: undefined }, false); this.markUnread(thread.id, held.job); return; }
     if (run.inflight || this.closing) run.queue.unshift(held.job);
     else void this.runTurn(run, held.job);
   }
@@ -1226,7 +1238,7 @@ export class ChatService {
       modelOptions: back?.modelOptions ?? [],
       efforts: threads.knownEfforts(to.providerId, to.modelId),
       fallback,
-      ...(sameAgent ? {} : { acpSessionId: undefined, modes: known?.modes ?? [], models: known?.models ?? [], commands: known?.commands ?? [], fastAvailable: known?.fastAvailable ?? false }),
+      ...(sameAgent ? {} : { acpSessionId: undefined, modes: known?.modes ?? [], models: known?.models ?? [], commands: threads.lentCommands(bot, known), fastAvailable: known?.fastAvailable ?? false }),
     }, false);
     if (run.sessionId) {
       if (sameAgent) run.restart = true;
@@ -1334,7 +1346,7 @@ export class ChatService {
    */
   private inlineImage(a: FileRecord): PromptBlock | null {
     let buf: Buffer;
-    try { buf = readFileSync(a.storedPath); } catch { return null; }
+    try { buf = userFilesOf(this.ctx.deps).ownSync(a.storedPath); } catch { return null; }
     const size = imageSize(buf);
     if (fitsAgent(a.mimeType, buf.length, size)) return { type: 'image', mimeType: a.mimeType, data: buf.toString('base64') };
     const codec = this.ctx.deps.imageCodec;
@@ -1699,16 +1711,22 @@ export class ChatService {
   /**
    * The cloud computer is about to stop or be recreated (payment on hold, an update, a plan change's resize): running turns get `graceMs` to finish by
    * themselves, then everything running or queued is cancelled, and queued messages are kept as cancelled replies the
-   * user sees. Resolves once nothing runs. Nothing new starts meanwhile (`closing`), until `resumeAfterDrain`.
+   * user sees. Resolves once nothing runs, or `endMs` after the cancel when an agent won't end (one still starting, one
+   * stuck). Nothing new starts meanwhile (`closing`), until `resumeAfterDrain`.
    */
-  async drainForStop(graceMs: number): Promise<{ finished: boolean; cancelled: number }> {
+  async drainForStop(graceMs: number, endMs = 10_000): Promise<{ finished: boolean; cancelled: number }> {
     this.closing = true;
-    const deadline = Date.now() + Math.max(0, graceMs);
-    while (this.busyThreads() > 0 && Date.now() < deadline) await new Promise((r) => setTimeout(r, Math.min(1000, Math.max(50, deadline - Date.now()))));
+    const idle = async (ms: number, every: number) => {
+      const deadline = Date.now() + Math.max(0, ms);
+      while (this.busyThreads() > 0 && Date.now() < deadline) await new Promise((r) => setTimeout(r, Math.min(every, Math.max(50, deadline - Date.now()))));
+    };
+    await idle(graceMs, 1000);
     const left = this.busyThreads();
     if (left) {
       this.ctx.log.info(`cloud: ${left} turn(s) still running after the grace; cancelling`);
       await this.cancelAll();
+      // Stop only asks the agent: its turn ends a little later
+      await idle(endMs, 50);
     }
     return { finished: left === 0, cancelled: left };
   }
@@ -2426,6 +2444,15 @@ export class ChatService {
     if (this.ctx.s.threads.get(threadId)?.acpSessionId) this.ctx.s.threads.update(threadId, { acpSessionId: undefined }, false);
   }
 
+  /** Someone was removed: what their bots were doing stops, and their agents close. Their chats stay as they are. */
+  async peopleChanged(): Promise<void> {
+    const theirs = [...this.runs.keys()].filter((id) => resting(this.ctx, this.ctx.s.bots.get(this.ctx.s.threads.get(id)?.botId ?? '')));
+    await Promise.all(theirs.map(async (id) => {
+      await this.cancel(id).catch((e) => this.ctx.log.warn(`stopping ${id} failed`, errMsg(e)));
+      await this.closeThread(id);
+    }));
+  }
+
   async closeThread(threadId: string): Promise<void> {
     const run = this.runs.get(threadId);
     if (!run) return;
@@ -2451,7 +2478,7 @@ export class ChatService {
     for (const t of threads.list({ limit: 10_000 }).filter((x) => x.botId === bot.id && (x.providerId !== bot.providerId || x.fallback))) {
       threads.update(t.id, {
         providerId: bot.providerId, acpSessionId: undefined, fallback: undefined, startError: undefined, modeId: bot.modeId, modelId: bot.modelId, effortId: bot.effort, fast: bot.fast, modelOptions: bot.modelOptions ?? [],
-        modes: known?.modes ?? [], models: known?.models ?? [], efforts: threads.knownEfforts(bot.providerId, bot.modelId), fastAvailable: known?.fastAvailable ?? false, commands: known?.commands ?? [],
+        modes: known?.modes ?? [], models: known?.models ?? [], efforts: threads.knownEfforts(bot.providerId, bot.modelId), fastAvailable: known?.fastAvailable ?? false, commands: threads.lentCommands(bot, known),
       }, false);
       const run = this.runs.get(t.id);
       if (!run || run.inflight || !run.sessionId) continue;

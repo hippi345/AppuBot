@@ -24,16 +24,25 @@ import { resumeAfterPermission, simulateReply } from './mockChat';
 import { createAppsHandlers } from './mockApps';
 import { createConnectorHandlers } from './mockConnectors';
 import { createVoiceHandlers } from './mockVoice';
+import { createStorageHandlers } from './mockStorage';
 import { createBrowserHandlers } from './mockBrowser';
 import { createHeyAppuHandlers } from './mockHeyAppu';
 import { createHeyAppuRecordHandlers } from './mockHeyAppuRecords';
 import { createLiveCallHandlers } from './mockLiveCall';
 import { createCharacterHandlers } from './mockCharacters';
 import { createCloudHandlers, createDeviceLoginHandlers, mockHostOf } from './mockCloud';
+import { createBrainHandlers } from './mockBrain';
 import { mockUsageSummary } from './mockUsage';
 import { mockLimitHistory, mockLimits } from './mockLimits';
 import { mockCatalogs } from './mockCatalog';
-import { MOCK_FOUND_PROFILES, MOCK_REGISTRY } from './mockRegistry';
+import { MOCK_FOUND_PROFILES, MOCK_REGISTRY, MOCK_UNAVAILABLE } from './mockRegistry';
+
+/** What a provider's key finds, for the presets the renders open. */
+const MOCK_PRESET_MODELS: Record<string, string[]> = {
+  openrouter: ['anthropic/claude-sonnet-5', 'deepseek/deepseek-v4', 'google/gemini-3.5-pro', 'moonshotai/kimi-k3', 'openai/gpt-5.5', 'qwen/qwen3.5-coder', 'x-ai/grok-5', 'z-ai/glm-5.1', 'meta-llama/llama-5-70b', 'mistralai/devstral-2'],
+  anthropic: ['claude-opus-5-5', 'claude-sonnet-5', 'claude-haiku-5'],
+  together: ['openai/gpt-oss-120b', 'moonshotai/kimi-k3', 'qwen/qwen3.5-coder', 'deepseek-ai/deepseek-v4'],
+};
 
 /**
  * Settings › API in the mock: `?api=1` starts with two bots' keys and MCP on (a key's own characters are made up here,
@@ -65,14 +74,6 @@ let mockVault: MockVaultItem[] = typeof location !== 'undefined' && new URLSearc
 let mockEndpoints: ModelEndpoint[] = typeof location !== 'undefined' && new URLSearchParams(location.search).has('endpoints')
   ? [{ id: 'ep_ollama', kind: 'ollama', name: 'Ollama', baseUrl: 'http://127.0.0.1:11434/v1', models: ['gemma3:12b', 'qwen3-coder:30b'], keySaved: false, providerKey: 'ollama', createdAt: Date.now() }]
   : [];
-const MOCK_STORAGE = {
-  items: [
-    { id: 'files' as const, bytes: 486_000_000, count: 312, path: '/Users/you/Library/Application Support/AppuBot/files' },
-    { id: 'logs' as const, bytes: 12_400_000, count: 14, path: '/Users/you/Library/Logs/AppuBot' },
-    { id: 'voice' as const, bytes: 1_020_000_000, path: '/Users/you/Library/Application Support/AppuBot/voice-models' },
-    { id: 'agents' as const, bytes: 214_000_000, path: '/Users/you/Library/Application Support/AppuBot/agents' },
-  ],
-};
 const notFound = (what: string): GatewayError => new GatewayError('not_found', `${what} not found`);
 
 /** teach mode records everywhere but a browser preview of Linux (`?platform=linux`), which shows the Wayland fallback */
@@ -225,6 +226,14 @@ export function createHandlers(g: MockGateway): Handlers {
     },
     // the mock has no gateway to frame a kept page from: its cloud pages show their "can't be shown" line
     'cloudAccount.pageGet': () => null,
+    'credits.get': () => { throw new GatewayError('unknown_method', 'Unknown method credits.get'); },
+    'credits.history': () => { throw new GatewayError('unknown_method', 'Unknown method credits.history'); },
+    'workDevices.list': () => { throw new GatewayError('unknown_method', 'Unknown method workDevices.list'); },
+    'workDevices.make': () => { throw new GatewayError('unknown_method', 'Unknown method workDevices.make'); },
+    'workDevices.update': () => { throw new GatewayError('unknown_method', 'Unknown method workDevices.update'); },
+    'workDevices.delete': () => { throw new GatewayError('unknown_method', 'Unknown method workDevices.delete'); },
+    'workDevices.wake': () => { throw new GatewayError('unknown_method', 'Unknown method workDevices.wake'); },
+    'workDevices.sleep': () => { throw new GatewayError('unknown_method', 'Unknown method workDevices.sleep'); },
     'cloudAccount.pageSet': () => { throw new Error('Pages aren’t kept in the mock.'); },
 
     /* ---------- bots ---------- */
@@ -488,6 +497,11 @@ export function createHandlers(g: MockGateway): Handlers {
     },
     'endpoints.list': () => mockEndpoints,
     'endpoints.probe': (p) => {
+      if (p.preset) {
+        return p.apiKey || p.id
+          ? { ok: true, models: MOCK_PRESET_MODELS[p.preset] ?? ['large', 'medium', 'small'], baseUrl: p.baseUrl }
+          : { ok: false, models: [], baseUrl: p.baseUrl, error: 'Enter your API key.' };
+      }
       const base = p.baseUrl.replace(/\/+$/, '');
       const baseUrl = /\/v1$/.test(base) ? base : `${base}/v1`;
       return base.includes('11434')
@@ -500,6 +514,7 @@ export function createHandlers(g: MockGateway): Handlers {
       const prev = mockEndpoints.find((e) => e.id === p.id);
       const e = {
         id: prev?.id ?? `ep_${Date.now().toString(36)}`, kind: p.kind, name: p.name, baseUrl: p.baseUrl, models: p.models,
+        ...(p.preset ? { preset: p.preset } : {}), ...(p.api ? { api: p.api } : {}), ...(p.fields ? { fields: p.fields } : {}),
         keySaved: p.apiKey === undefined ? !!prev?.keySaved : !!p.apiKey, providerKey: prev?.providerKey ?? (p.kind === 'openai' ? p.name.toLowerCase().replace(/[^a-z0-9]+/g, '-') : p.kind),
         createdAt: prev?.createdAt ?? Date.now(),
       };
@@ -571,7 +586,7 @@ export function createHandlers(g: MockGateway): Handlers {
       const base = g.db.providers.find((x) => x.id === prev.profile!.of);
       return putProvider({ ...prev, name: `${base?.name ?? prev.profile.of} · ${p.name.trim()}`, profile: { ...prev.profile, name: p.name.trim() } });
     },
-    'providers.registry': () => ({ agents: registry.map((a) => ({ ...a, ...(g.db.providers.some((x) => x.id === a.providerId) ? {} : { providerId: undefined, installedVersion: undefined }) })), fetchedAt: Date.now() }),
+    'providers.registry': () => ({ agents: registry.map((a) => ({ ...a, ...(g.db.providers.some((x) => x.id === a.providerId) ? {} : { providerId: undefined, installedVersion: undefined }) })), unavailable: MOCK_UNAVAILABLE, fetchedAt: Date.now() }),
     'providers.addFromRegistry': async (p) => {
       const a = registry.find((x) => x.id === p.id);
       if (!a) throw notFound('Registry agent');
@@ -974,6 +989,7 @@ export function createHandlers(g: MockGateway): Handlers {
     ...createLiveCallHandlers(g),
     ...createCharacterHandlers(g),
     ...createCloudHandlers(g),
+    ...createBrainHandlers(g),
     ...createDeviceLoginHandlers(g, signedIn),
     ...createBackupHandlers(g),
     ...createDashboardHandlers(g),
@@ -983,8 +999,7 @@ export function createHandlers(g: MockGateway): Handlers {
     'usage.summary': (p) => mockUsageSummary(p),
     'providers.limits': async (p = {}) => { if (p.refresh) await new Promise((r) => setTimeout(r, 600)); const limits = g.opts.limits === 'none' ? [] : mockLimits(g.opts.limits, g.db.providers); if (g.opts.limits !== 'none') g.db.limits = limits; return { limits: p.ids ? limits.filter((l) => p.ids!.includes(l.providerId)) : limits }; },
     'providers.limitsHistory': (p = {}) => ({ samples: mockLimitHistory(g.opts.limits === 'none' ? [] : mockLimits(g.opts.limits, g.db.providers), p.since).filter((x) => !p.ids || p.ids.includes(x.providerId)) }),
-    'storage.summary': () => MOCK_STORAGE,
-    'storage.clean': () => ({ ...MOCK_STORAGE, cleanedAt: Date.now(), freedBytes: 0 }),
+    ...createStorageHandlers(),
 
     /* ---------- devices & pairing ---------- */
     'devices.list': () => g.db.devices,
@@ -1092,6 +1107,11 @@ export function createHandlers(g: MockGateway): Handlers {
       return { ok: true, path: memPath(), removed: res.removed, chars: res.memory.length };
     },
     'agent.saveSkill': (p) => saveSkill(IDS.appu, p.name, p.description ?? '', p.body),
+    'agent.skills.open': (p) => {
+      const k = g.db.skills.find((x) => x.botId === IDS.appu && x.name === p.name);
+      if (!k) throw notFound('Skill');
+      return { name: k.name, path: k.path, steps: k.body ?? '' };
+    },
     'agent.context': () => {
       const b = bot(IDS.appu);
       return { botId: b.id, threadId: IDS.main, botName: b.name, workspace: b.workspace, computerUse: b.computerUse };
@@ -1184,6 +1204,8 @@ export function createHandlers(g: MockGateway): Handlers {
     'agent.mac.fetch': () => { throw new GatewayError('forbidden', 'Not in the mock'); },
     'agent.mac.put': () => { throw new GatewayError('forbidden', 'Not in the mock'); },
     'agent.desktop.control': () => { throw new GatewayError('forbidden', 'Not in the mock'); },
+    'agent.devices.list': () => { throw new GatewayError('forbidden', 'Not in the mock'); },
+    'agent.devices.use': () => { throw new GatewayError('forbidden', 'Not in the mock'); },
     'macLink.setControl': (p) => {
       const rest = mockControl.bots.filter((b) => !(b.linkId === p.linkId && b.botId === p.botId));
       mockControl = { ...mockControl, bots: [...rest, { linkId: p.linkId, botId: p.botId, name: p.name, level: p.level }] };

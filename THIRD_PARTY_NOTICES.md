@@ -257,6 +257,57 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+## Caramel-2
+
+https://cloudy.so
+
+Used for: The Caramel-2 voice Settings › Voice offers on Apple-silicon Macs: its inference code (caramel.py, https://github.com/naklecha/caramel-2) ported to C++ on MLX in native/caramel, and its tokenizer, take scoring and mastering ported to TypeScript in apps/desktop/src/main/core/services/caramel. Licensed under the Apache License, Version 2.0 (https://www.apache.org/licenses/LICENSE-2.0).
+
+```text
+Caramel-2
+Copyright 2026 Cloudy Softwares Inc. (https://cloudy.so)
+
+This product includes the Caramel-2 model weights and inference code developed by
+Cloudy (https://cloudy.so).
+
+Licensed under the Apache License, Version 2.0. Any redistribution, modification,
+fine-tune, or commercial deployment of Caramel-2 or its derivatives must retain
+this NOTICE file and credit Cloudy (https://cloudy.so) as required by Section 4(d)
+of the Apache License, Version 2.0.
+
+Distilled from VoxCPM2 by OpenBMB (Apache License 2.0).
+```
+
+## MLX
+
+https://github.com/ml-explore/mlx
+
+Used for: Runs the Caramel-2 voice on an Apple-silicon Mac's GPU: built from source into native/caramel's module with its Metal kernels (mlx.metallib), with metal-cpp (Apple, Apache 2.0), fmt (Victor Zverovich, MIT) and nlohmann/json (Niels Lohmann, MIT).
+
+```text
+MIT License
+
+Copyright © 2023 Apple Inc.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
 ## Freefall
 
 https://github.com/walidboulanouar/freefall
@@ -294,10 +345,16 @@ SOFTWARE.
 - `app-store.svg`: Apple's "Download on the App Store" badge (black, US-UK), from https://developer.apple.com/app-store/marketing/guidelines/. App Store and the Apple logo are trademarks of Apple Inc., registered in the U.S. and other countries.
 - `google-play.png`: Google's "Get it on Google Play" badge, from https://play.google.com/intl/en_us/badges/. Google Play and the Google Play logo are trademarks of Google LLC.
 
+## The browsers' logos
+
+`apps/desktop/src/renderer/src/assets/browser-logos`, shown in Settings, Devices beside each browser a person is signed in with.
+
+- `arc.svg`, `brave.svg`, `chrome.svg`, `edge.svg`, `firefox.svg`, `opera.svg`, `safari.svg`: from SVG Logos (https://github.com/gilbarbara/logos, CC0 1.0). Each is a trademark of its owner (The Browser Company, Brave Software, Google LLC, Microsoft Corporation, the Mozilla Foundation, Opera Norway AS and Apple Inc.), used only to say which browser it is.
+
 ## The README's logos
 
-`assets/readme/logos`, used in the README only (the download buttons and the Telegram section); nothing in the app uses them.
+`assets/readme/logos`, used in the README only (the download buttons and the Telegram question); nothing in the app uses them.
 
 - `tux.svg`: Tux by Larry Ewing (lewing@isc.tamu.edu), made with The GIMP. Free to use and change if you credit Larry Ewing and The GIMP. Source: https://commons.wikimedia.org/wiki/File:Tux.svg
 - `apple.svg`, `app-store.svg`, `windows.svg`, `google-play.svg`: the Apple, App Store, Windows and Google Play logos, trademarks of Apple Inc., Microsoft Corporation and Google LLC, used only to say where AppuBot can be downloaded. Sources: https://commons.wikimedia.org/wiki/File:Apple_logo_black.svg, https://commons.wikimedia.org/wiki/File:App_Store_(iOS).svg, https://commons.wikimedia.org/wiki/File:Windows_logo_-_2021.svg, https://commons.wikimedia.org/wiki/File:Google_Play_2022_icon.svg
-- `telegram.svg`: the Telegram logo, unchanged, from Telegram's own logo pack (https://telegram.org/tour/screenshots), shown beside the README's Telegram section only. It belongs to Telegram, and AppuBot doesn't represent Telegram.
+- `telegram.svg`: the Telegram logo, unchanged, from Telegram's own logo pack (https://telegram.org/tour/screenshots), shown beside the README's Telegram question only. It belongs to Telegram, and AppuBot doesn't represent Telegram.

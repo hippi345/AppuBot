@@ -24,6 +24,7 @@ import { NextRun, ReplayButton } from './steps/StepExtras';
 import { MessageWatch, SendRows, ServiceMark, type MessageKind } from './steps/Messaging';
 import { StepModel } from './steps/StepModel';
 import { LiveStep } from './steps/LiveStep';
+import { dateFormat } from '../../lib/intlFormat';
 
 export const KIND_ICON: Record<WorkflowNode['kind'], IconComponent> = {
   trigger: Zap, prompt: MessageSquareText, agent: BotIcon, approval: UserCheck, output: Send, wait: Hourglass, condition: Split, llm: Sparkles, asset: ImageIcon, unknown: StepUnknown,
@@ -186,7 +187,7 @@ function StepStatus({ step, live }: { step?: WorkflowStepRun; live: boolean }) {
   }, [running, fresh]);
   if (!step) return null;
   const line = (orb: OrbState, text?: string) => (
-    <span className="flex items-center gap-1.5 text-[12px] tabular-nums text-[var(--wf-muted)]"><StatusOrb state={orb} size={12} />{text}</span>
+    <span className="flex items-center gap-1.5 text-note tabular-nums text-[var(--wf-muted)]"><StatusOrb state={orb} size={12} />{text}</span>
   );
   if (running && step.startedAt) return line('working', `${Math.max(0, Math.round((now - step.startedAt) / 1000))}s`);
   if (running) return line('working');
@@ -370,7 +371,7 @@ function AgentBody({ node: n, bots, locked, nodes, edges, onChange }: { node: Ex
           />
           <span className="min-w-2 flex-1" />
           {agent ? (
-            <span className="flex min-w-0 items-center gap-1.5 text-[14px] text-[var(--wf-fg)]">
+            <span className="flex min-w-0 items-center gap-1.5 text-copy text-[var(--wf-fg)]">
               <ModelGlyph agent={agent} model={{ id: model?.id ?? bot?.modelId, name: model?.name }} size={14} className="shrink-0" />
               <span className="truncate">{model?.name ? `${agent.name}/${model.name}` : agent.name}</span>
             </span>
@@ -387,10 +388,10 @@ type Often = 'hourly' | 'daily' | 'monthly' | 'custom';
 const oftenOf = (s: SchedState): Often => (s.freq === 'weekdays' || s.freq === 'days' ? 'daily' : s.freq);
 /** Monday first, as cron numbers them (Sunday 0) */
 const WEEK = [1, 2, 3, 4, 5, 6, 0];
-const dayName = (d: number) => new Date(2026, 0, 4 + d).toLocaleDateString(document.documentElement.lang || [], { weekday: 'short' });
+const dayName = (d: number) => dateFormat(document.documentElement.lang || [], { weekday: 'short' }).format(new Date(2026, 0, 4 + d));
 const timeName = (v: string) => {
   const [h, m] = v.split(':').map(Number);
-  return new Date(2026, 0, 1, h ?? 0, m ?? 0).toLocaleTimeString(document.documentElement.lang || [], { hour: '2-digit', minute: '2-digit' });
+  return dateFormat(document.documentElement.lang || [], { hour: '2-digit', minute: '2-digit' }).format(new Date(2026, 0, 1, h ?? 0, m ?? 0));
 };
 
 /** the chips' state once the saved schedule is `saved`: as they are when they already say it, else read from it */
@@ -486,8 +487,8 @@ function Answer({ onAnswer }: { onAnswer: (approve: boolean, note?: string) => v
   return (
     <div className="flex items-center gap-1.5">
       <input aria-label={t('workflows.note')} className="wf-input wf-panel flex-1 px-3" value={note} placeholder={t('workflows.ph.note')} onChange={(e) => setNote(e.target.value)} />
-      <Tooltip label={t('workflows.decline')}><button type="button" aria-label={t('workflows.decline')} onClick={() => onAnswer(false, note)} className="grid size-[30px] place-items-center rounded-[8px] bg-[var(--wf-panel)] text-[var(--wf-fg-2)] hover:bg-[var(--wf-chip)]"><Icon icon={X} size={14} /></button></Tooltip>
-      <Tooltip label={t('workflows.approve')}><button type="button" aria-label={t('workflows.approve')} onClick={() => onAnswer(true, note)} className="wf-cta size-[30px]"><Icon icon={Check} size={14} /></button></Tooltip>
+      <Tooltip label={t('workflows.decline')}><button type="button" aria-label={t('workflows.decline')} onClick={() => onAnswer(false, note)} className="grid size-control-sm place-items-center rounded-[8px] bg-[var(--wf-panel)] text-[var(--wf-fg-2)] hover:bg-[var(--wf-chip)]"><Icon icon={X} size={14} /></button></Tooltip>
+      <Tooltip label={t('workflows.approve')}><button type="button" aria-label={t('workflows.approve')} onClick={() => onAnswer(true, note)} className="wf-cta size-control-sm"><Icon icon={Check} size={14} /></button></Tooltip>
     </div>
   );
 }
@@ -529,7 +530,7 @@ function Result({ node: n, step: s, live, bot }: { node: WorkflowNode; step?: Wo
   return (
     <div className="wf-result">
       <div className="flex h-6 items-center gap-0.5">
-        <span className="flex-1 text-[14px] font-medium text-[var(--wf-muted)]">{t('workflows.result')}</span>
+        <span className="flex-1 text-copy font-medium text-[var(--wf-muted)]">{t('workflows.result')}</span>
         {s?.threadId ? <Tooltip label={t('workflows.openChat')}><button type="button" aria-label={t('workflows.openChat')} onClick={() => void openThread(s.threadId!)} className="wf-icon-btn"><Icon icon={ExternalLink} size={15} /></button></Tooltip> : null}
         <Tooltip label={t('workflows.copyResult')}><button type="button" aria-label={t('workflows.copyResult')} onClick={() => void navigator.clipboard.writeText(text)} className="wf-icon-btn"><Icon icon={Copy} size={15} /></button></Tooltip>
       </div>

@@ -1,8 +1,7 @@
 /**
  * The top of a bot's side panel: its avatar, name and job, each changed where it stands (there is no editor dialog).
- * Under the pointer a light rounded-rect fill shows behind the avatar, darker while its picker is open (no pencil, and
- * no ring round the avatar's outline, which stayed put while the avatar moved: the owner's call, 2026-11-27), and a
- * click opens the look picker (shape, a saved or generated character, colour) in a popover under it; every pick
+ * Under the pointer the avatar grows a little, and it is held smaller while its picker is open (no pencil, and no ring
+ * round the avatar's outline, which stayed put while the avatar moved: the owner's call, 2026-11-27); a click opens the look picker (shape, a saved or generated character, an accessory, colour) in a popover under it; every pick
  * applies at once, so the avatar is its own preview. The name and the job turn into a field on a click: Enter or
  * leaving saves, Esc puts it back.
  */
@@ -40,13 +39,13 @@ function HeroAvatar({ bot, working }: { bot: Bot; working: boolean }) {
         className="bot-hero-btn no-drag relative inline-flex rounded-full outline-none"
         data-open={open || undefined}
       >
-        {/* the same round glass orb as the chat's header, the bot floating and swaying in it at rest (chatIdentity.css) */}
-        <span className="chat-identity-orb bot-hero-orb"><BotAvatar bot={bot} size={60} mood={working ? 'working' : 'rest'} cheerKey={cheer} /></span>
+        {/* floating and swaying at rest, as in the chat's header (chatIdentity.css) */}
+        <span className="chat-identity-orb bot-hero-orb"><BotAvatar bot={bot} size={92} mood={working ? 'working' : 'rest'} cheerKey={cheer} /></span>
       </button>
       <Popover open={open} onClose={() => setOpen(false)} anchor={anchor} side="bottom" align="start" label={t('bots.look.of', { name: bot.name })} className="squircle w-[348px] rounded-card">
         <div className="overflow-y-auto p-3.5">
           <CharacterPicker
-            value={{ shape: bot.shape, characterId: bot.characterId ?? '', color: bot.color }}
+            value={{ shape: bot.shape, characterId: bot.characterId ?? '', color: bot.color, accessory: bot.accessory ?? '' }}
             onChange={pick}
             providerId={bot.providerId}
             modelId={bot.modelId}
@@ -114,7 +113,7 @@ function InlineField({ value, placeholder, label, max, required, onSave, classNa
       type="button"
       onClick={start}
       aria-label={t('bots.field.change', { label, value: value || placeholder || '' })}
-      className={cn('bot-hero-field no-drag max-w-full text-center outline-none focus-visible:shadow-[0_0_0_2px_var(--ab-ring)]', className)}
+      className={cn('bot-hero-field no-drag max-w-full text-center outline-none', className)}
     >
       {value ? shown ? shown(value) : <span className="line-clamp-2 [overflow-wrap:anywhere]">{value}</span> : <span className="text-muted/70">{placeholder}</span>}
     </button>
@@ -134,7 +133,7 @@ export function BotHero({ bot, working }: { bot: Bot; working: boolean }) {
           max={NAME_MAX}
           required
           onSave={(name) => void updateBot(bot, { name }, { errorTitle: t('bots.renameFailed') })}
-          className="font-display text-title font-medium tracking-heading text-fg"
+          className="font-display text-title font-semibold tracking-heading text-fg"
         />
         {bot.title ? (
           // the title shows only while the pointer is on the hero (or a field in it has focus): botHero.css
@@ -145,7 +144,7 @@ export function BotHero({ bot, working }: { bot: Bot; working: boolean }) {
             max={BOT_TITLE_MAX}
             onSave={(title) => void updateBot(bot, { title }, { errorTitle: t('bots.title.saveFailed') })}
             shown={(v) => <TitleTag title={v} className="max-w-full" />}
-            className="text-note leading-snug text-muted"
+            className="text-note text-muted"
           /></div></div>
         ) : null}
         <InlineField
@@ -155,7 +154,7 @@ export function BotHero({ bot, working }: { bot: Bot; working: boolean }) {
           label={t('bots.job')}
           max={JOB_MAX}
           onSave={(job) => void updateBot(bot, { job }, { errorTitle: t('bots.job.saveFailed') })}
-          className="text-ui leading-snug text-muted"
+          className="bot-hero-job text-ui text-muted"
         />
       </div>
     </div>

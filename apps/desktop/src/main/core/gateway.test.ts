@@ -308,6 +308,7 @@ describe('gateway', () => {
     const sk = await agent.call('agent.saveSkill', { name: 'make-invoice', description: 'Make an invoice', body: '1. Open Numbers' });
     expect(readFileSync(sk.path, 'utf8')).toMatch(/^---\nname: make-invoice\ndescription: "Make an invoice"\n---/);
     expect((await owner.call('skills.list', {})).map((s) => s.name)).toContain('make-invoice');
+    expect(await agent.call('agent.skills.open', { name: 'make-invoice' })).toEqual({ name: 'make-invoice', path: sk.path, steps: '1. Open Numbers' });
 
     // ask_user → answered from the owner
     const asked = waitEvent(owner, 'question.asked', (q) => q.threadId === threadId);
@@ -369,6 +370,21 @@ describe('gateway', () => {
     expect(sent.userMessage.parts).toMatchObject([{ type: 'text', text: 'what time is it' }, { type: 'voice', kind: 'recording', durationMs: 1500, file: { id: rec.id, mimeType: 'audio/webm' } }]);
     const text = runtime.prompts.at(-1)!.blocks.map((b) => (b.type === 'text' ? b.text : '')).join('\n');
     expect(text).toContain(`${VOICE_TURN_HINT}\nwhat time is it`);
+  });
+
+  it('keeps only the words of a voice-mode turn: no recording stored, the agent still told it was said aloud', async () => {
+    const files = core.services.files.list({ limit: Infinity }).length;
+    const done = waitEvent(owner, 'message.completed', (p) => p.threadId === threadId);
+    const permP = waitEvent(owner, 'permission.requested', (p) => p.threadId === threadId);
+    const sent = await owner.call('chat.send', { threadId, text: 'where do we live', spoken: true });
+    await owner.call('permissions.respond', { id: (await permP).id, optionId: 'reject' });
+    await done;
+    expect(sent.userMessage.parts).toEqual([{ type: 'text', text: 'where do we live' }]);
+    const stored = (await owner.call('threads.get', { id: threadId })).messages.find((m) => m.id === sent.userMessage.id)!;
+    expect(stored.parts.some((p) => p.type === 'voice' || p.type === 'file')).toBe(false);
+    expect(core.services.files.list({ limit: Infinity }).length).toBe(files);
+    const text = runtime.prompts.at(-1)!.blocks.map((b) => (b.type === 'text' ? b.text : '')).join('\n');
+    expect(text).toContain(`${VOICE_TURN_HINT}\nwhere do we live`);
   });
 
   it('starts a thread’s agent for voice mode, once', async () => {

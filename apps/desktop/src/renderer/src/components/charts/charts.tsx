@@ -8,6 +8,7 @@ import type { DashboardChartSchema } from '@appubot/protocol';
 import type { z } from 'zod';
 import { cn } from '../ui';
 import { useT } from '../../lib/i18n';
+import { numberFormat } from '../../lib/intlFormat';
 import { Candles, Gantt, Sankey } from './chartsMore';
 import { BOUNCY, SOFT, useHeld, useMorph, useSpring, type Spring } from './motion';
 import './charts.css';
@@ -38,7 +39,7 @@ export type Fmt = (v: number, compact?: boolean) => string;
 
 const plain = (v: number, compact: boolean): string => {
   const short = compact && Math.abs(v) >= 10_000;
-  return new Intl.NumberFormat(undefined, { notation: short ? 'compact' : 'standard', maximumFractionDigits: short ? 1 : Number.isInteger(v) ? 0 : 2 }).format(v);
+  return numberFormat(undefined, { notation: short ? 'compact' : 'standard', maximumFractionDigits: short ? 1 : Number.isInteger(v) ? 0 : 2 }).format(v);
 };
 
 /**
@@ -50,11 +51,11 @@ export function unitFormat(unit?: string): Fmt {
   const u = unit?.trim() ?? '';
   if (/^[A-Z]{3}$/.test(u)) {
     try {
-      new Intl.NumberFormat(undefined, { style: 'currency', currency: u }).format(1);
+      numberFormat(undefined, { style: 'currency', currency: u }).format(1);
       return (v, compact = false) => {
         const short = compact && Math.abs(v) >= 10_000;
         const digits = short ? { maximumFractionDigits: 1 } : Number.isInteger(v) ? { minimumFractionDigits: 0, maximumFractionDigits: 0 } : { minimumFractionDigits: 2, maximumFractionDigits: 2 };
-        return new Intl.NumberFormat(undefined, { style: 'currency', currency: u, notation: short ? 'compact' : 'standard', ...digits }).format(v);
+        return numberFormat(undefined, { style: 'currency', currency: u, notation: short ? 'compact' : 'standard', ...digits }).format(v);
       };
     } catch { /* a code this runtime doesn't know as a currency: a word after the number */ }
   }
@@ -230,7 +231,7 @@ function Legend({ names, hidden, onToggle, hot, onHot }: { names: string[]; hidd
           onPointerLeave={() => onHot(null)}
           onFocus={() => onHot(i)}
           onBlur={() => onHot(null)}
-          className={cn('dash-legend-item flex min-w-0 items-center gap-2 rounded-[8px] px-2 py-1.5 text-[12px] leading-4 font-medium outline-none transition-opacity duration-150', hidden.has(i) ? 'text-[var(--dash-dim)]' : 'text-fg', hot !== null && hot !== i && 'opacity-40')}
+          className={cn('dash-legend-item flex min-w-0 items-center gap-2 rounded-[8px] px-2 py-1.5 text-note font-medium outline-none transition-opacity duration-150', hidden.has(i) ? 'text-[var(--dash-dim)]' : 'text-fg', hot !== null && hot !== i && 'opacity-40')}
         >
           <span aria-hidden className="size-2.5 shrink-0 rounded-full border-[1.5px]" style={{ borderColor: seriesColor(i) }} />
           <span dir="auto" className="truncate">{name}</span>
@@ -295,7 +296,7 @@ export function keyStep(key: string, at: number | null, n: number): number | nul
 }
 
 const PLOT = 'dash-plot absolute inset-0 outline-none';
-const AXIS = 'fill-[var(--ab-muted)] text-[12px] tabular-nums';
+const AXIS = 'fill-[var(--ab-muted)] text-note tabular-nums';
 
 /** where an axis label sits: centred on its point, the first starting at it and one that would run off the end ending at it */
 export function labelAt(x: number, w: number, i: number, end: number, middle: boolean): { from: number; anchor: 'start' | 'middle' | 'end' } {
@@ -495,7 +496,7 @@ function Plot({ data, width, height, hidden, hot, title }: BodyProps) {
         {pill ? (
           <g>
             <rect x={pill.x - pill.w / 2} y={height - 22} width={pill.w} height={20} rx={10} className="fill-[var(--ab-fg)]" />
-            <text x={pill.x} y={height - 8} textAnchor="middle" className="fill-[var(--ab-bg)] text-[13px] font-medium tabular-nums">{short[idx!]}</text>
+            <text x={pill.x} y={height - 8} textAnchor="middle" className="fill-[var(--ab-bg)] text-ui font-medium tabular-nums">{short[idx!]}</text>
           </g>
         ) : null}
       </svg>
@@ -689,7 +690,7 @@ export function Funnel({ data, width, height, title }: BodyProps) {
                 </>
               )}
             </Glide>
-            <text x={x0(i) + 12} y={16} className="fill-[var(--ab-fg)] text-[13px] font-medium tabular-nums">{fmt(v, true)}</text>
+            <text x={x0(i) + 12} y={16} className="fill-[var(--ab-fg)] text-ui font-medium tabular-nums">{fmt(v, true)}</text>
           </g>
         ))}
       </svg>
@@ -744,8 +745,8 @@ export function Scatter({ data, width, height, hidden, hot, title }: BodyProps) 
           </g>
         ))}
         {xt.map((v, i) => <text key={`x${v}`} x={x(v)} y={height - 6 - xTitle} textAnchor={i === 0 ? 'start' : i === xt.length - 1 ? 'end' : 'middle'} className={AXIS}>{fmt(v, true)}</text>)}
-        {data.axes?.x ? <text x={left + w / 2} y={height - 4} textAnchor="middle" className="fill-[var(--ab-muted)] text-[12px] font-medium">{data.axes.x}</text> : null}
-        {data.axes?.y ? <text transform={`translate(12, ${8 + h / 2}) rotate(-90)`} textAnchor="middle" className="fill-[var(--ab-muted)] text-[12px] font-medium">{data.axes.y}</text> : null}
+        {data.axes?.x ? <text x={left + w / 2} y={height - 4} textAnchor="middle" className="fill-[var(--ab-muted)] text-note font-medium">{data.axes.x}</text> : null}
+        {data.axes?.y ? <text transform={`translate(12, ${8 + h / 2}) rotate(-90)`} textAnchor="middle" className="fill-[var(--ab-muted)] text-note font-medium">{data.axes.y}</text> : null}
         {pts.map((p, i) => (
           <circle key={`${p.k}-${p.i}`} cx={x(p.x)} cy={y(p.y)} r={at?.i === i ? 5 * 1.35 : 5} fill={seriesColor(p.k)} fillOpacity={0.85} opacity={hot !== null && hot !== p.k ? 0.3 : 1} className="dash-dot-in" style={{ animationDelay: `${Math.round((Math.max(0, x(p.x) - left) / Math.max(1, w)) * 600)}ms` }} />
         ))}
@@ -826,7 +827,7 @@ function Donut({ data, width, height, title }: BodyProps) {
         {r0 * 2 >= 40 ? (
           <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center">
             <span className="truncate leading-tight font-semibold tabular-nums text-fg" style={{ fontSize: centreSize, maxWidth: r0 * 1.7 }}>{centre.value}</span>
-            <span dir="auto" className="truncate text-[12px] text-muted" style={{ maxWidth: r0 * 1.4 }}>{centre.name}</span>
+            <span dir="auto" className="truncate text-note text-muted" style={{ maxWidth: r0 * 1.4 }}>{centre.name}</span>
           </div>
         ) : null}
       </div>
@@ -836,7 +837,7 @@ function Donut({ data, width, height, title }: BodyProps) {
             key={i}
             onPointerEnter={() => setHot({ i, x: -1, y: -1 })}
             onPointerLeave={() => setHot(null)}
-            className={cn('flex flex-col gap-1.5 rounded-[8px] px-2 py-1.5 text-[12px] leading-4 transition-opacity duration-150', hot && hot.i !== i && 'opacity-40')}
+            className={cn('flex flex-col gap-1.5 rounded-[8px] px-2 py-1.5 text-note transition-opacity duration-150', hot && hot.i !== i && 'opacity-40')}
           >
             <div className="flex min-w-0 items-center gap-2">
               <span aria-hidden className="size-2.5 shrink-0 rounded-full" style={{ background: seriesColor(i) }} />
@@ -864,5 +865,5 @@ export class ChartGuard extends Component<{ children: ReactNode }, { failed: boo
 }
 function ChartBroken() {
   const t = useT();
-  return <p className="text-[13px] text-muted">{t('dashboard.chart.broken')}</p>;
+  return <p className="text-ui text-muted">{t('dashboard.chart.broken')}</p>;
 }

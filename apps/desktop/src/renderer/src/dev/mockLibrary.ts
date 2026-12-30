@@ -9,6 +9,7 @@ import { libraryType } from '@appubot/chat-core';
 import type { Handlers } from './mockHandlers';
 import { DAY, HOUR, IDS, MIN, T0 } from './mockIds';
 import { GatewayError } from '../lib/gateway';
+import { heavyCopies, mockHeavy } from './mockStress';
 
 type LibraryHandlers = Pick<Handlers, 'files.library' | 'files.libraryPlaces' | 'files.picture' | 'files.delete' | 'files.saveToDownloads' | 'files.folders' | 'files.folderChange'>;
 
@@ -62,7 +63,6 @@ function seed(): LibraryItem[] {
   add(DAY + 2 * HOUR + 30 * MIN, 'bot', IDS.appu, IDS.appuGoa, 'image', { file: pic('pano', 'Baga panorama.jpg') });
   add(DAY + 3 * HOUR, 'bot', IDS.appu, IDS.appuGoa, 'video', { file: file('f_lib_clip', 'Baga sunset.mp4', 'video/mp4', 8_400_000) });
   add(DAY + 5 * HOUR, 'bot', IDS.appu, IDS.appuGoa, 'file', { file: file('f_lib_itin', 'goa-itinerary.md', 'text/markdown', 3_108) });
-  add(DAY + 5 * HOUR + 30 * MIN, 'bot', IDS.appu, IDS.main, 'file', { link: { url: 'https://www.goa-tourism.com/files/goa-travel-guide-2026.pdf', name: 'Goa travel guide' } });
   add(DAY + 6 * HOUR, 'bot', IDS.appu, IDS.main, 'audio', { file: file('f_lib_reply', 'Morning digest.ogg', 'audio/ogg', 44_120) });
   // earlier
   add(3 * DAY, 'you', IDS.appu, IDS.appuScreens, 'image', kept, 'whiteboard');
@@ -74,6 +74,13 @@ function seed(): LibraryItem[] {
   add(9 * DAY, 'you', IDS.appu, IDS.appuDaily, 'image', { file: pic('beach', 'IMG_2041.jpg') });
   add(9 * DAY + HOUR, 'you', IDS.appu, IDS.appuDaily, 'image', { file: pic('hills', 'IMG_2044.jpg') });
   add(9 * DAY + 2 * HOUR, 'bot', IDS.appu, IDS.appuDaily, 'file', { file: file('f_lib_contract', 'Lease renewal 2027.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 64_200) });
+  if (mockHeavy()) {
+    out.push(...heavyCopies(out, 19, (x, i) => {
+      const key = `${x.messageId}_${i + 2}:0`;
+      if (KEPT[x.key]) KEPT[key] = KEPT[x.key]!;
+      return { ...x, key, messageId: `${x.messageId}_${i + 2}`, createdAt: x.createdAt - (i + 1) * 12 * DAY };
+    }));
+  }
   return out.sort((a, b) => b.createdAt - a.createdAt);
 }
 

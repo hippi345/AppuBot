@@ -5,12 +5,13 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { MotionConfig } from 'motion/react';
-import { sentBubble, type BotMood } from '@appubot/chat-core';
+import { type BotMood } from '@appubot/chat-core';
 import { botAccentVars } from '@appubot/theme';
 import { VOICE_MAX_SECONDS, type Bot } from '@appubot/protocol';
-import { ArrowUp, Check, ChevronDown, ExternalLink, MicSolid, X, type IconComponent } from '../../components/ui/icons';
+import { ArrowUp, Check, ChevronDown, ExternalLink, Mic, X, type IconComponent } from '../../components/ui/icons';
 import { BotAvatar, Button, Icon, Menu, ROW_HOVER, ROW_ON, ROW_PRESS, Spinner, Tooltip, cn } from '../../components/ui';
 import { AiStatus } from '../../components/rare/AiStatus';
+import { useBotFill } from '../../lib/botFill';
 import { loadConversation, sendMessage } from '../../lib/actions';
 import { syncAnimationsToTimelineOrigin } from '../../lib/animationTimelineSync';
 import { isComposingKey, isSendKey, useMessagesTheme } from '../../lib/appearance';
@@ -104,7 +105,7 @@ function BotTrigger({ bot, mood, menu, onRoom }: {
       disabled={!bot}
       onClick={onClick}
       className={cn(
-        'ab-press ab-pill squircle flex min-w-0 items-center gap-2 rounded-control py-1 pe-2 ps-1 outline-none focus-visible:shadow-[inset_0_0_0_2px_var(--ab-ring)]',
+        'ab-press ab-pill squircle flex min-w-0 items-center gap-2 rounded-control py-1 pe-2 ps-1 outline-none',
         open ? ROW_ON : cn(ROW_HOVER, ROW_PRESS),
       )}
     >
@@ -118,7 +119,7 @@ function BotTrigger({ bot, mood, menu, onRoom }: {
 /** The composer's round button (send, the mic, stop), in the bot's colour: Composer.tsx's SEND at its size-7. */
 export const ROUND = cn(
   'ab-press ab-pill squircle flex size-7 shrink-0 items-center justify-center rounded-control bg-fg text-[color:var(--ab-inverse)] transition-[filter] duration-100 hover:brightness-90',
-  'focus-visible:outline-none focus-visible:shadow-[0_0_0_2px_var(--ab-composer),0_0_0_4px_var(--ab-ring)] disabled:opacity-20',
+  'focus-visible:outline-none disabled:opacity-20',
 );
 /** The composer's pill inside a floating card: 6px in from the card's edge, so its 16px corners follow the card's 22. */
 export const COMPOSER = 'chat-composer-surface squircle flex items-end gap-2 rounded-card p-[6.5px]';
@@ -313,7 +314,8 @@ export function TalkApp() {
 
   const listening = phase === 'listening';
   const busy = phase === 'opening' || phase === 'hearing' || models.state === 'downloading';
-  const tone = bot ? sentBubble(bot.color) : null;
+  const filled = useBotFill(bot?.color);
+  const tone = bot ? filled : null;
   const roundStyle = tone ? { backgroundColor: tone.fill, color: tone.ink } : undefined;
   return (
     <MotionConfig reducedMotion="user">
@@ -418,7 +420,7 @@ export function TalkApp() {
                           style={roundStyle}
                           onClick={() => void begin(false)}
                         >
-                          {busy ? <Spinner size={13} /> : <Icon icon={MicSolid} size={16} />}
+                          {busy ? <Spinner size={13} /> : <Icon icon={Mic} size={16} />}
                         </button>
                       </Tooltip>
                     )}

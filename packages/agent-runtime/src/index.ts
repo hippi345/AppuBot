@@ -29,6 +29,7 @@ export * from './sessionConfig';
 export * from './runtimeModel';
 export * from './acpProbe';
 export * from './acpRegistryModels';
+export * from './registry';
 export * from './learnedModelOptions';
 export * from './agentModels';
 export {
@@ -227,11 +228,14 @@ export function createAgentRuntime(opts: RuntimeOptions): AgentRuntime {
         const existing = sessions.get(o.resumeSessionId);
         if (existing && existing.alive && existing.info.state !== 'closed' && existing.info.state !== 'error') return existing.snapshot();
       }
-      const built = await buildSpawnSpec(spec, o.env, o);
-      const started = { ...built, args: withStartEffort(spec, built.args, o.effortId) };
+      const hands = hooks.hands?.({ ...o, cwd });
+      const own: CreateSessionOptions = { ...o, cwd, ...(hands?.start?.mcpServers ? { mcpServers: hands.start.mcpServers(o.mcpServers ?? []) } : {}) };
+      const built = await buildSpawnSpec(spec, { ...o.env, ...hands?.start?.env }, o).catch((e: unknown) => { hands?.close?.(); throw e; });
+      const args = withStartEffort(spec, built.args, o.effortId);
+      const started = { ...built, args: hands?.start?.args?.(args) ?? args };
       const cliEnv = adapterCliEnv(spec.id);
       const spawnSpec = o.apart && opts.apart ? apartSpec(started, opts.apart.launcher, nodeExecutable, cliEnv ? { env: cliEnv, wrapper: apartCli } : undefined) : started;
-      const session = new AgentSession(spec, spawnSpec, { ...o, cwd }, hooks, {
+      const session = new AgentSession(spec, spawnSpec, own, hooks, {
         onInitialized: (init) => onInitialized(spec.id, init),
         onAuthRequired: (methods, message) => {
           // what the agent says wins over its login check's file until that login changes
@@ -242,7 +246,7 @@ export function createAgentRuntime(opts: RuntimeOptions): AgentRuntime {
         onExit: (s) => {
           if (s.info.state === 'closed' && s.info.id && sessions.get(s.info.id) === s) sessions.delete(s.info.id);
         },
-      });
+      }, hands);
       hooks.log('info', `[${spec.id}] starting agent: ${spawnSpec.command} ${spawnSpec.args.join(' ')}`, { cwd });
       try {
         const info = await session.start();

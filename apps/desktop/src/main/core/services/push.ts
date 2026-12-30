@@ -3,6 +3,7 @@
  * Connect relay (`POST /push`), which sends it through Firebase Cloud Messaging. The relay only takes requests signed
  * with this computer's Connect identity (made on first use, Connect on or off: pushing needs no tunnel).
  *
+ * On a computer several people use, a notice about a bot goes to the phones of those who may use it (`seesNotice`).
  * Per phone (`pushTargets`): only those that registered (`devices.setPush`), aren't switched off here (Settings ›
  * Devices) and want this kind, all while the computer's own "Phone notifications" is on. Whether the person is at this
  * computer or has the phone open isn't weighed (2026-11-08: it dropped routines' notices for people who had just
@@ -15,10 +16,11 @@
  * request sent once more. A relay that refuses the computer (blocked, pushes off) is left alone for the time it says.
  */
 import {
-  CONNECT_RELAY_URL, CONNECT_TICKET_HEADER, PUSH_LIMITS, pushUrl, signPush,
+  CONNECT_TICKET_HEADER, PUSH_LIMITS, RelayAddresses, pushUrl, signPush,
   type PushKind, type PushMessage, type PushRefusal, type PushResponse, type PushResult,
 } from '@appubot/protocol';
 import type { CoreCtx } from '../context';
+import { callerOfDevice, seesNotice } from '../memberAccess';
 import type { StoredDevice } from '../store';
 import { errMsg } from '../util';
 import { t } from '../i18n';
@@ -31,6 +33,9 @@ export interface PushNotice {
   botName: string;
   botId?: string;
   threadId?: string;
+  /** the group or workflow it is about, whose bots decide who hears of it too */
+  groupId?: string;
+  workflowId?: string;
   /** with previews on: the title (the bot's name, or what the bot titled it) and the line under it */
   title: string;
   text: string;
@@ -100,6 +105,7 @@ export class PushService {
   /** `nid:deviceId` already queued or sent */
   private seen = new Set<string>();
   private nonce: string | null = null;
+  private relayAddresses: RelayAddresses | undefined;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private sending = false;
   /** the pass over the queue that is running, until its request is answered and dealt with */
@@ -116,7 +122,9 @@ export class PushService {
   /** One notice: queued for every phone that should hear of it now. */
   notice(n: PushNotice): void {
     if (this.stopped) return;
-    const targets = pushTargets(n, this.ctx.store.devices.get().devices, { mobileOn: this.ctx.s.settings.get().notifications.mobile });
+    const about = { ...n, botIds: n.botId ? [n.botId] : [] };
+    const devices = this.ctx.store.devices.get().devices.filter((d) => seesNotice(this.ctx, about, callerOfDevice(this.ctx, d)));
+    const targets = pushTargets(n, devices, { mobileOn: this.ctx.s.settings.get().notifications.mobile });
     if (!targets.length) return;
     const now = this.now();
     if (now < this.heldUntil) {
@@ -264,7 +272,17 @@ export class PushService {
 
   /** One signed request, with a nonce fetched first when there's none. */
   private async post(body: string): Promise<{ status: number; json: unknown; retryAfter?: number }> {
-    const url = pushUrl(this.relayUrl());
+    const relay = this.relays.url;
+    try {
+      return await this.postTo(pushUrl(relay), body);
+    } catch (e) {
+      // the relay never answered at this address: the next try goes to its other one
+      this.relays.failed(relay);
+      throw e;
+    }
+  }
+
+  private async postTo(url: string, body: string): Promise<{ status: number; json: unknown; retryAfter?: number }> {
     // the relay pass: the hosted relay sends pushes only for an AppuBot account's computers
     const ticket = await this.ctx.s.connect.relayPass().catch(() => null);
     if (!this.nonce) {
@@ -291,8 +309,9 @@ export class PushService {
     return { status: res.status, json, ...(Number.isFinite(ra) && ra > 0 ? { retryAfter: ra } : {}) };
   }
 
-  private relayUrl(): string {
-    return this.ctx.deps.connect?.relayUrl ?? process.env.APPUBOT_CONNECT_URL ?? CONNECT_RELAY_URL;
+  /** the relay's addresses (protocol `CONNECT_RELAY_URLS`), or the one override */
+  private get relays(): RelayAddresses {
+    return (this.relayAddresses ??= new RelayAddresses(this.ctx.deps.connect?.relayUrl ?? process.env.APPUBOT_CONNECT_URL, this.ctx.deps.connect?.relayUrls));
   }
 }
 

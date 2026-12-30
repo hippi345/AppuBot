@@ -118,3 +118,45 @@ describe('first-run setup', () => {
     expect(lastCloudComputer(null)).toBeNull();
   });
 });
+
+describe('setup for an account whose cloud is its brain (no computer of its own)', () => {
+  /** the account on a plan, with its brain on and no computer made */
+  const brain = (state: State, o: Partial<CloudAccountView> = {}): CloudAccountView => {
+    const v = view(state);
+    return { ...v, computer: { state: 'none', noticeSeq: 0 } as CloudAccountView['computer'], brain: true, ...o };
+  };
+
+  it('a plan is ready at once: nothing to make', () => {
+    const v = brain('running');
+    expect(v.account?.subscription).toBeDefined();
+    expect(cloudStage(v)).toMatchObject({ kind: 'ready' });
+    expect(cloudStage(v)).not.toHaveProperty('free');
+  });
+
+  it('no plan: its free week to try, until it is over (then the plans)', () => {
+    expect(cloudStage(brain('no-plan'))).toMatchObject({ kind: 'ready', free: true });
+    expect(cloudStage(brain('no-plan'), Date.now(), { freeEnded: true })).toMatchObject({ kind: 'plans' });
+  });
+
+  it('a payment on hold stops it as it stops a computer', () => {
+    expect(cloudStage(brain('on-hold'))).toMatchObject({ kind: 'held' });
+  });
+
+  it('someone on a shared plan opens its cloud first when they have no plan of their own, and may choose', () => {
+    const teams = [{ team: { id: 'acc_sam', name: 'Sam' }, paired: false, brain: true }] as unknown as CloudAccountView['teams'];
+    expect(cloudStage(brain('no-plan', { teams }))).toMatchObject({ kind: 'ready', team: 'acc_sam', computers: [{ team: 'acc_sam' }, { label: '' }] });
+    const ended = cloudStage(brain('no-plan', { teams }), Date.now(), { freeEnded: true });
+    expect(ended).toMatchObject({ kind: 'ready', team: 'acc_sam' });
+    expect(ended).not.toHaveProperty('computers');
+    const planned = cloudStage(brain('running', { teams }));
+    expect(planned).toMatchObject({ kind: 'ready', computers: [{ label: '' }, { team: 'acc_sam' }] });
+    expect(planned).not.toHaveProperty('team');
+  });
+
+  it('a computer of the person’s own wins, and without the brain nothing changes', () => {
+    const withComputer = { ...view('running'), brain: true };
+    expect(cloudStage(withComputer)).toEqual(cloudStage(view('running')));
+    expect(cloudStage(view('no-plan'))).toMatchObject({ kind: 'plans' });
+    expect(cloudStage({ ...view('no-plan'), brain: undefined })).toMatchObject({ kind: 'plans' });
+  });
+});

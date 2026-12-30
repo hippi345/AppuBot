@@ -9,6 +9,7 @@ import { getState, setState } from '../../lib/store';
 import { signInToCloud, useCloud } from '../cloud/cloudAccount';
 import { switchComputer } from '../cloud/cloudClient';
 import { markCloudWelcomed } from '../cloud/CloudWelcome';
+import { useBrainOffer } from '../brain/BrainChatNotice';
 import { markWhatsNewSeen } from '../whatsNew/WhatsNew';
 import { AgentsStep } from './AgentsStep';
 import { CloudSetupStep } from './CloudSetupStep';
@@ -69,7 +70,9 @@ export function Onboarding() {
   useT();
   const view = useCloud((s) => s.view);
   const supported = useCloud((s) => s.supported);
-  const stage = cloudStage(view);
+  // the account's cloud brain: its free week over shows the plans in place of trying it
+  const brainEnded = useBrainOffer()?.kind === 'ended';
+  const stage = cloudStage(view, Date.now(), { freeEnded: brainEnded });
   const [step, setStep] = useState<OnboardingStep>(() => knownStep(savedStep(), { offer: true, permissions: COMPUTER_USE }));
   const [dir, setDir] = useState(1);
   const [finishing, setFinishing] = useState(false);
@@ -141,7 +144,7 @@ export function Onboarding() {
           key={step} custom={dir} variants={SLIDE} initial="enter" animate="center" exit="exit"
           className="flex min-h-0 flex-1 flex-col"
         >
-          {step === 'welcome' ? <Welcome offer={promiseLine(machineParams().machine, cheapest, offer)} onNext={next} onSignIn={signIn} /> : null}
+          {step === 'welcome' ? <Welcome offer={promiseLine(machineParams().machine, cheapest, offer)} onNext={next} onSignIn={view?.signedIn ? undefined : signIn} /> : null}
           {step === 'tour' ? <TourStep onNext={next} onSkip={skip} onBack={back} /> : null}
           {step === 'demo' ? <DemoStep onNext={next} onBack={back} /> : null}
           {step === 'heard' ? <HeardStep onNext={next} onSkip={skip} onBack={back} /> : null}
@@ -155,7 +158,8 @@ export function Onboarding() {
           {step === 'plans' ? <PlansStep stage={stage} onPicked={(p) => { setPick(p); goTo('cloud'); }} onOwn={own} onBack={back} /> : null}
           {step === 'cloud' ? (
             <CloudSetupStep
-              stage={stage} pick={pick} trialDays={trialDays} trialPrice={trialPrice} opening={opening}
+              // the picked plan's own trial: none on a plan without one (Ultra)
+              stage={stage} pick={pick} trialDays={pick ? trialDaysOf(view?.catalog, view?.signedIn ? (view.account ?? {}) : null, pick.plan) : trialDays} trialPrice={trialPrice} opening={opening}
               onOpen={(team) => void openCloud(team)} onPlans={() => goTo('plans')} onOwn={own}
               // back to the plans a plan was picked on; anything else was reached from the choice (a computer that is
               // there already, "I already have one")
