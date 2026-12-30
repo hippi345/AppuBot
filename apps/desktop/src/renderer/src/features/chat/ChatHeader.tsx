@@ -1,32 +1,30 @@
-// The bot chat's header: no bar, only the bot itself floating at the top centre of the chat, its live face in a round
-// glass orb with its name in a glass pill under it. Pressing it opens or closes the bot's side panel (its threads first,
-// then its settings; ⌥⌘B, Settings › Keyboard). The bot's live browser sits at the end. The strip it sits in drags the window. A right click on the bot opens its menu (Threads, Bot
-// settings, Rename, Pin, Find in chat, Copy bot ID), and a dot on the orb marks a reply unread in another thread.
+// The bot chat's header: no bar, only the bot itself at the top centre of the chat, its live face standing on its name's
+// pill (chatIdentity.css). Pressing it opens or closes the bot's side panel (⌥⌘B, Settings › Keyboard). The bot's live browser sits at the end. The strip it sits in drags the window. A right click on the bot opens its menu (Bot
+// settings, Rename, Pin, Find in chat, Copy bot ID), and a dot on it marks a reply unread in another thread.
 import { useEffect, type MouseEvent } from 'react';
-import { motion, useReducedMotion } from 'motion/react';
 import type { Bot, Thread } from '@appubot/protocol';
 import { BotAvatar, Icon, Tooltip, claimContextMenu, openContextMenu } from '../../components/ui';
 import { useWorkKind, useWorkMood } from '../../lib/workMood';
 import './chatIdentity.css';
-import { GlobeSimple } from '../../components/ui/icons';
+import { ChevronRight, GlobeSimple } from '../../components/ui/icons';
 import { setPinned } from '../../lib/actions';
 import { getState, ui, useStore } from '../../lib/store';
 import { closeRightPanel } from '../../components/layout/closeRightPanel';
+import { ChatBack } from '../../components/layout/ChatBack';
 import { commandLabel } from '../../lib/keys';
 import { playBotAct } from '../../lib/botActs';
 import { useT } from '../../lib/i18n';
 import { headerMenuItems } from './chatMenus';
 import { openFind } from './ThreadSearch';
 
-/** The side panel's button and its keys: the bot on screen's panel opens on its threads, or closes. */
+/** The side panel's button and its keys: the bot on screen's panel opens, or closes. */
 export function toggleBotPanel(): void {
   if (getState().rightOpen) closeRightPanel();
-  else ui.openRight('threads');
+  else ui.openRight('overview');
 }
 
 export function ChatHeader({ bot, thread }: { bot: Bot; thread: Thread | undefined }) {
   const t = useT();
-  const reduce = useReducedMotion();
   const panelOpen = useStore((s) => s.rightOpen);
   const work = useWorkMood(bot.id);
   const kind = useWorkKind(bot.id);
@@ -44,7 +42,6 @@ export function ChatHeader({ bot, thread }: { bot: Bot; thread: Thread | undefin
     openContextMenu(headerMenuItems({
       pinned: !!bot.pinned,
       on: {
-        threads: () => ui.openRight('threads'),
         settings: () => ui.openRight('bot'),
         rename: () => ui.openModal({ kind: 'rename-bot', botId: bot.id }),
         pin: () => void setPinned(bot, !bot.pinned),
@@ -53,29 +50,26 @@ export function ChatHeader({ bot, thread }: { bot: Bot; thread: Thread | undefin
       },
     }), { x: e.clientX, y: e.clientY }, bot.name);
   };
+  const dot = othersUnread ? <span role="img" aria-label={t('chat.header.unreadElsewhere')} className="chat-identity-dot ab-dot rounded-full bg-unread" /> : null;
   return (
     <header className="app-header chat-identity drag">
       <h1 className="sr-only">{bot.name}</h1>
-      <div className="chat-identity-side no-drag" />
+      <div className="chat-identity-side no-drag"><ChatBack /></div>
       <Tooltip label={t('chat.header.botDetails')} keys={commandLabel('panel')} side="bottom">
-        <motion.button
+        <button
           type="button"
           aria-label={t('chat.header.botDetails')}
           aria-expanded={panelOpen}
           data-panel-toggle={panelOpen ? undefined : ''}
           onClick={open}
           onContextMenu={menu}
-          className="chat-identity-btn no-drag"
-          whileHover={reduce ? undefined : { scale: 1.05 }}
-          whileTap={reduce ? undefined : { scale: 0.9 }}
-          transition={{ type: 'spring', stiffness: 520, damping: 24 }}
+          className="chat-identity-btn chat-identity-bot no-drag"
         >
           <span className="chat-identity-orb">
-            <BotAvatar bot={bot} size={40} mood={needsYou ? 'needs-you' : work ?? 'rest'} work={kind} />
-            {othersUnread ? <span role="img" aria-label={t('chat.header.unreadElsewhere')} className="chat-identity-dot ab-dot rounded-full bg-unread" /> : null}
+            <BotAvatar bot={bot} size={52} mood={needsYou ? 'needs-you' : work ?? 'rest'} work={kind}>{dot}</BotAvatar>
           </span>
-          <span className="chat-identity-name">{bot.name}</span>
-        </motion.button>
+          <span className="chat-identity-name"><span className="chat-identity-label">{bot.name}</span><Icon icon={ChevronRight} size={10} className="chat-identity-chev" aria-hidden /></span>
+        </button>
       </Tooltip>
       <div className="chat-identity-side end no-drag">
         {browsing ? (

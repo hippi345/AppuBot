@@ -5,7 +5,7 @@
  * is hidden ("Ada finished", "Ada needs you"). Pure functions over plain numbers and the protocol's `CloudState`.
  * Prices and plan names come from the backend's catalog (the backend's config is the one place they live).
  */
-import { APPUBOT_AI_PROVIDER_ID, CLOUD_TEAM_MEMBERS, cloudPaidSeats, type CloudCredit, type CloudCreditStatus, type CloudInterval, type CloudPrice, type CloudShape, type CloudState, type CloudTeam, type CloudTeamLogins, type CloudTeamRole, type CloudWorkCatalogPlan, type PushKind } from '@appubot/protocol';
+import { APPUBOT_AI_PROVIDER_ID, CLOUD_TEAM_MEMBERS, cloudPaidSeats, type CloudCatalog, type CloudCredit, type CloudCreditStatus, type CloudInterval, type CloudPlanId, type CloudPrice, type CloudShape, type CloudState, type CloudTeam, type CloudTeamLogins, type CloudTeamRole, type CloudWorkCatalogPlan, type PushKind } from '@appubot/protocol';
 import { intlLocale, t, tn } from './i18n';
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -30,22 +30,56 @@ export function profilePhoto(url: string | undefined | null, px: number): string
   return /=s\d+(-c)?$/.test(url) ? url.replace(/=s\d+(-c)?$/, `=s${size}-c`) : `${url}=s${size}-c`;
 }
 
-/** A person's initials for their letter avatar: from their name when there is one ("Ada Lovelace" → "AL"), else the email's. */
+/**
+ * A word's first letter with its marks (a Hindi vowel sign, an accent typed apart), digits and signs passed over. A mark
+ * that only joins a letter to the next one is left out, and so are the vowels Thai and Lao write before their consonant.
+ */
+const FIRST_LETTER = /(?![\u0e40-\u0e44\u0ec0-\u0ec4])\p{L}(?:(?![\u094d\u09cd\u0a4d\u0acd\u0b4d\u0bcd\u0c4d\u0ccd\u0d4d\u0dca])\p{M})*/u;
+const JOINING = /^[\u0600-\u08ff]/;
+
+/**
+ * A person's initials for the picture of somebody without a photo, two at most: of the first and last word of their name
+ * ("Ada Lovelace" → "AL"), without one of the email's first two parts before the @ ("ada.lovelace@…" → "AL"). Empty
+ * when there is no letter in either.
+ */
 export function personInitials(email: string, name?: string | null): string {
-  const words = (name ?? '').trim().split(/\s+/).filter((w) => /\p{L}|\p{N}/u.test(w));
-  if (words.length) {
-    const first = Array.from(words[0]!)[0] ?? '';
-    const last = words.length > 1 ? Array.from(words[words.length - 1]!)[0] ?? '' : '';
-    return (first + last).toUpperCase();
-  }
-  const local = email.split('@')[0] ?? email;
-  const parts = local.split(/[._-]+/).filter(Boolean);
-  return ((parts[0]?.[0] ?? '') + (parts[1]?.[0] ?? '')).toUpperCase() || email.charAt(0).toUpperCase();
+  const letters = (parts: string[]) => parts.map((p) => FIRST_LETTER.exec(p)?.[0].toUpperCase() ?? '').filter(Boolean);
+  const named = letters((name ?? '').split(/\s+/));
+  const both = named.length ? [named[0]!, ...(named.length > 1 ? [named.at(-1)!] : [])] : letters((email.split('@')[0] ?? '').split(/[._+-]+/)).slice(0, 2);
+  // Arabic letters side by side would join into a word
+  return both.join(both.every((l) => JOINING.test(l)) ? '\u200c' : '');
 }
 
 /** "4 vCPU · 8 GB RAM · 20 GB disk" (a plan's size, or what the computer actually has). */
 export function shapeText(s: CloudShape): string {
   return t('shared.cloud.shape', { memory: s.memory, cpu: s.cpu, disk: s.disk });
+}
+
+/** A plan's storage in GB: the catalog's `storageQuotaBytes` once the cloud brain is on, else its computer's disk. */
+export function planStorageGb(s: Pick<CloudShape, 'disk'>, quotaBytes?: number): number {
+  return quotaBytes === undefined ? s.disk : Math.round((quotaBytes / 1024 ** 3) * 10) / 10;
+}
+
+/** A plan's size as `shapeText`, with its cloud storage in place of the disk once the catalog gives it. */
+export function planShapeText(s: CloudShape, quotaBytes?: number): string {
+  return quotaBytes === undefined ? shapeText(s) : t('shared.cloud.shapeStorage', { memory: s.memory, cpu: s.cpu, disk: planStorageGb(s, quotaBytes) });
+}
+
+/** Whether the plans include Usage Credits (the catalog's `gives`), and so no monthly Claude of their own. */
+export const plansGiveCredits = (catalog: Pick<CloudCatalog, 'plans'> | null | undefined): boolean => !!catalog?.plans.some((p) => p.gives);
+
+/**
+ * What a plan gives where its bots start computers as they need them, in the plan cards' words: "3 cloud computers at
+ * once · 20 GB storage" ('' where the catalog doesn't say).
+ */
+export function planGivesText(catalog: CloudCatalog | null | undefined, id: CloudPlanId | null | undefined): string {
+  const p = id ? catalog?.plans.find((x) => x.id === id) ?? catalog?.work?.plans.find((x) => x.id === id) : undefined;
+  return p?.gives ? [tn('shared.plan.computersAtOnce', p.gives.computers), t('shared.plan.storage', { disk: planStorageGb(p.shape, p.storageQuotaBytes) })].join(' · ') : '';
+}
+
+/** The catalog's `storageQuotaBytes` for a plan (absent until the cloud brain is on). */
+export function catalogStorageQuota(catalog: CloudCatalog | null | undefined, id: CloudPlanId | undefined): number | undefined {
+  return id ? catalog?.plans.find((p) => p.id === id)?.storageQuotaBytes : undefined;
 }
 
 /** "4 vCPU / 8 GB" for a short label (the plan card's second line, the switcher). */
@@ -197,7 +231,7 @@ export function fitsMembers(plan: Pick<CloudWorkCatalogPlan, 'maxMembers' | 'min
 const ZERO_DECIMAL = new Set(['JPY', 'KRW', 'VND', 'CLP', 'ISK', 'HUF', 'TWD', 'UGX', 'XAF', 'XOF']);
 const SYMBOL: Record<string, string> = { USD: '$', INR: '₹', EUR: '€', GBP: '£', JPY: '¥', AUD: 'A$', CAD: 'C$', SGD: 'S$' };
 /** "3040" → "3,040" (the integer part grouped in threes; the fraction left as is) */
-function groupThousands(text: string): string {
+export function groupThousands(text: string): string {
   const [int, frac] = text.split('.');
   const grouped = int!.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
   return frac === undefined ? grouped : `${grouped}.${frac}`;

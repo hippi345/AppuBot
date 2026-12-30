@@ -1,10 +1,9 @@
 // Settings › Appearance: the colour scheme as three preview tiles,
 // the theme (packages/theme `palettes.ts`: the built-in ones and those designed here, by the person's bot) as a tile each,
-// the app icon (the Dock's on macOS, the window's and taskbar's elsewhere: main/electron/appIcon.ts) as a tile each,
 // what is behind the chat (a dithered wallpaper or a picture of the person's own, dimmed), the window's glass (macOS), how solid menus and the chat box are, and how chats read: maths, the send
 // shortcut, 12/24-hour times, the empty chat's animated background, and whether a chat shows the bot's work as a trail.
-// The scheme, the theme and the app icon are this computer's settings; everything else stays on this device (lib/appearance.ts).
-import { APP_ICONS, type AppIcon, type Settings } from '@appubot/protocol';
+// The scheme and the theme are this computer's settings; everything else stays on this device (lib/appearance.ts).
+import type { Settings } from '@appubot/protocol';
 import { DEFAULT_PALETTE, PALETTES, isBuiltInPalette, paletteOf, type Palette, type PaletteScheme } from '@appubot/theme';
 import { useEffect, useRef, type ReactNode } from 'react';
 import { Button, Icon, Select, Switch, cn } from '../../../components/ui';
@@ -14,7 +13,7 @@ import { IS_WEB, MAC_WINDOW, shortcut } from '../../../lib/platform';
 import { useStore } from '../../../lib/store';
 import { useIsDark } from '../../../lib/theme';
 import { machineParams, useLocale, useT } from '../../../lib/i18n';
-import { animatedBackgroundTitle, appIconTitle, chatBackgroundTitle, chatShowsTitle, clockTitle, colorSchemeTitle, glassOpacityTitle, interfaceSizeTitle, mathTitle, sendShortcutTitle, shapeTitle, soundsTitle, themeTitle, tooltipsTitle } from '../nav';
+import { animatedBackgroundTitle, chatBackgroundTitle, chatShowsTitle, clockTitle, colorSchemeTitle, glassOpacityTitle, interfaceSizeTitle, mathTitle, sendShortcutTitle, shapeTitle, soundsTitle, themeTitle, tooltipsTitle } from '../nav';
 import { INTERFACE_SIZES, useInterfaceSize } from '../interfaceSize';
 import { Slider } from '../Slider';
 import { updateMacSettings, useMacSetting } from '../../../lib/thisMac';
@@ -23,11 +22,8 @@ import { DIM_MAX, DIM_MIN, WALLPAPERS, type ChatBackground, type Wallpaper } fro
 import { drawChatBackground, wallpaperSource } from '../../chat/chatBackgroundCanvas';
 import { clearChatPicture, pickChatPicture, useChatPictureState } from '../../../lib/chatPicture';
 import { dismissToast, getState, macSettingsOf, pushToast } from '../../../lib/store';
+import { pushDone } from '../../../lib/done';
 import { playSound } from '../../../lib/sounds';
-import defaultIcon from '../../../assets/app-icon.png';
-import darkIcon from '../../../assets/app-icons/dark.png';
-import christmasIcon from '../../../assets/app-icons/christmas.png';
-import newYearIcon from '../../../assets/app-icons/newYear.png';
 
 type Theme = Settings['theme'];
 const NO_CUSTOM: readonly Palette[] = [];
@@ -59,7 +55,7 @@ const tileFrame = (on: boolean): string => cn(
   on
     ? 'border-[var(--ab-accent)] shadow-[0_0_0_1px_var(--ab-accent)]'
     : 'border-[color-mix(in_srgb,var(--ab-fg)_10%,transparent)] group-hover:border-[color-mix(in_srgb,var(--ab-fg)_22%,transparent)]',
-  'group-focus-visible:shadow-[0_0_0_2px_var(--ab-ring)]',
+  '',
 );
 
 /** A removed theme back where it was among the ones designed here (unless it is there again already). */
@@ -84,14 +80,14 @@ function ThemeTiles({ value, custom, dark }: { value: string; custom: readonly P
     void updateMacSettings({ customThemes: custom.filter((c) => c.id !== p.id), ...(wasOn ? { palette: DEFAULT_PALETTE } : {}) }).then((ok) => {
       if (!ok) return;
       const toast = `theme-removed-${p.id}`;
-      pushToast({
+      const undo = () => {
+        const now = macSettingsOf(getState())?.customThemes ?? [];
+        void updateMacSettings({ customThemes: withThemeBack(now, p, at), ...(wasOn ? { palette: p.id } : {}) });
+      };
+      pushDone({
         id: toast, title: t('appearance.theme.removed', { name: nameOf(p) }), level: 'info',
-        actions: [{ label: t('dashboard.undo'), primary: true, onClick: () => {
-          dismissToast(toast);
-          const now = macSettingsOf(getState())?.customThemes ?? [];
-          void updateMacSettings({ customThemes: withThemeBack(now, p, at), ...(wasOn ? { palette: p.id } : {}) });
-        } }],
-      });
+        actions: [{ label: t('dashboard.undo'), primary: true, onClick: () => { dismissToast(toast); undo(); } }],
+      }, undo);
     });
   };
   return (
@@ -117,43 +113,12 @@ function ThemeTiles({ value, custom, dark }: { value: string; custom: readonly P
                 type="button"
                 aria-label={t('appearance.theme.remove', { name })}
                 onClick={() => remove(p)}
-                className="ab-pill absolute top-1 end-1 flex size-5 items-center justify-center rounded-md bg-[color:var(--ab-popover)] text-muted shadow-sm outline-none hover:text-fg focus-visible:shadow-[0_0_0_2px_var(--ab-ring)]"
+                className="ab-pill absolute top-1 end-1 flex size-5 items-center justify-center rounded-md bg-[color:var(--ab-popover)] text-muted shadow-sm outline-none hover:text-fg"
               >
                 <Icon icon={X} size={11} />
               </button>
             )}
           </div>
-        );
-      })}
-    </div>
-  );
-}
-
-const APP_ICON_ART: Record<AppIcon, string> = { default: defaultIcon, dark: darkIcon, christmas: christmasIcon, newYear: newYearIcon };
-
-/** The app icons as tiles; picking one redraws the Dock's (macOS) or the window's and taskbar's icon at once. */
-function AppIconTiles({ value }: { value: AppIcon }) {
-  const t = useT();
-  return (
-    <div role="radiogroup" aria-label={appIconTitle()} className="grid w-full grid-cols-4 gap-3">
-      {APP_ICONS.map((id) => {
-        const on = id === value;
-        const name = t(`appearance.appIcon.${id}`);
-        return (
-          <button
-            key={id}
-            type="button"
-            role="radio"
-            aria-checked={on}
-            aria-label={name}
-            onClick={() => void updateMacSettings({ appIcon: id })}
-            className="group flex min-w-0 flex-col gap-2 text-start outline-none"
-          >
-            <span className={cn(tileFrame(on), 'flex items-center justify-center bg-[color:var(--ab-surface-2)]')}>
-              <img src={APP_ICON_ART[id]} alt="" draggable={false} className="size-14 drop-shadow-[0_1px_2px_rgba(0,0,0,0.16)]" />
-            </span>
-            <span className={cn('truncate text-copy', on ? 'font-medium text-fg' : 'text-fg-2')}>{name}</span>
-          </button>
         );
       })}
     </div>
@@ -218,7 +183,7 @@ function BackgroundTiles({ value, dark }: { value: ChatBackground; dark: boolean
             type="button"
             aria-label={t('appearance.chatBackground.remove')}
             onClick={() => void clearChatPicture()}
-            className="ab-pill absolute top-1 end-1 flex size-5 items-center justify-center rounded-md bg-[color:var(--ab-popover)] text-muted shadow-sm outline-none hover:text-fg focus-visible:shadow-[0_0_0_2px_var(--ab-ring)]"
+            className="ab-pill absolute top-1 end-1 flex size-5 items-center justify-center rounded-md bg-[color:var(--ab-popover)] text-muted shadow-sm outline-none hover:text-fg"
           >
             <Icon icon={X} size={11} />
           </button>,
@@ -282,7 +247,6 @@ export function AppearanceSection() {
   const dark = useIsDark();
   const custom = useMacSetting((s) => s.customThemes, undefined) ?? NO_CUSTOM;
   const palette = paletteOf(useMacSetting((s) => s.palette, undefined), custom);
-  const appIcon = useMacSetting((s) => s.appIcon, undefined) ?? 'default';
   if (!loaded) return <SectionLoading />;
   const glass = prefs.opacity ?? GLASS_DEFAULT;
   const solid = prefs.solid ?? SOLID_DEFAULT;
@@ -307,19 +271,13 @@ export function AppearanceSection() {
         <div className="pt-1"><ThemeTiles value={palette.id} custom={custom} dark={dark} /></div>
       </SettingsGroup>
 
-      {IS_WEB ? null : (
-        <SettingsGroup title={appIconTitle()} bare>
-          <div className="pt-1"><AppIconTiles value={appIcon} /></div>
-        </SettingsGroup>
-      )}
-
       <SettingsGroup title={chatBackgroundTitle()} bare>
         <div className="pt-1"><BackgroundTiles value={prefs.chatBackground} dark={dark} /></div>
         {prefs.chatBackground !== 'none' ? (
           <SettingsCard className="mt-3">
             <SettingRow title={t('appearance.chatBackground.dim')}>
               <Slider label={t('appearance.chatBackground.dim')} min={DIM_MIN} max={DIM_MAX} value={prefs.chatBackgroundDim} onChange={(v) => appearance.setChatBackgroundDim(v)} />
-              <span className="w-9 text-end text-copy leading-snug tabular-nums text-muted">{prefs.chatBackgroundDim}%</span>
+              <span className="w-9 text-end text-copy tabular-nums text-muted">{prefs.chatBackgroundDim}%</span>
             </SettingRow>
             {prefs.chatBackground === 'custom' ? (
               <SettingRow title={t('appearance.chatBackground.dither')}>
@@ -346,16 +304,16 @@ export function AppearanceSection() {
                 label={t('appearance.translucency')} min={GLASS_MIN} max={GLASS_MAX} value={glass} disabled={!prefs.translucentSidebar || systemSolid}
                 onChange={(v) => appearance.setOpacity(v)}
               />
-              <span className="w-9 text-end text-copy leading-snug tabular-nums text-muted">{glass}%</span>
+              <span className="w-9 text-end text-copy tabular-nums text-muted">{glass}%</span>
             </SettingRow>
           </>
         ) : null}
         <SettingRow title={glassOpacityTitle()} description={t('appearance.glassOpacity.desc')}>
           {prefs.solid !== null ? <Button size="xs" variant="ghost" className="text-muted" onClick={() => appearance.resetSolid()}>{t('common.reset')}</Button> : null}
           <Slider label={glassOpacityTitle()} min={0} max={100} value={solid} onChange={(v) => appearance.setSolid(v)} />
-          <span className="w-9 text-end text-copy leading-snug tabular-nums text-muted">{solid}%</span>
+          <span className="w-9 text-end text-copy tabular-nums text-muted">{solid}%</span>
         </SettingRow>
-        <SettingRow title={shapeTitle()} description={t('appearance.shape.desc')}>
+        <SettingRow title={shapeTitle()}>
           <SettingsSegmented
             label={shapeTitle()}
             options={[{ value: 'round', label: t('appearance.shape.round') }, { value: 'squircle', label: t('appearance.shape.squircle') }]}
@@ -364,25 +322,22 @@ export function AppearanceSection() {
           />
         </SettingRow>
         {IS_WEB ? null : <InterfaceSizeRow />}
-        <SettingRow title={tooltipsTitle()} description={t('appearance.tooltips.desc')}>
+        <SettingRow title={tooltipsTitle()}>
           <Switch label={tooltipsTitle()} checked={prefs.tooltips} onChange={(v) => appearance.setTooltips(v)} />
         </SettingRow>
-        <SettingRow title={soundsTitle()} description={t('appearance.sounds.desc')}>
+        <SettingRow title={soundsTitle()}>
           <Switch label={soundsTitle()} checked={prefs.sounds} onChange={(v) => { appearance.setSounds(v); if (v) playSound('select', true); }} />
         </SettingRow>
       </SettingsGroup>
 
       <SettingsGroup title={t('appearance.chats')}>
-        <SettingRow
-          title={chatShowsTitle()}
-          description={prefs.workTrail ? t('general.chatShows.everything.desc') : t('general.chatShows.answers.desc')}
-        >
+        <SettingRow title={chatShowsTitle()}>
           <SettingsSegmented
             label={chatShowsTitle()} options={shows} value={prefs.workTrail ? 'everything' : 'answers'}
             onChange={(v) => appearance.setWorkTrail(v === 'everything')}
           />
         </SettingRow>
-        <SettingRow title={mathTitle()} description={t('appearance.math.desc')}>
+        <SettingRow title={mathTitle()}>
           <Switch label={mathTitle()} checked={prefs.math} onChange={(v) => appearance.setMath(v)} />
         </SettingRow>
         <SettingRow
@@ -391,7 +346,7 @@ export function AppearanceSection() {
         >
           <SettingsSegmented label={sendShortcutTitle()} options={SEND_KEYS} value={prefs.sendKey} onChange={(k) => appearance.setSendKey(k)} />
         </SettingRow>
-        <SettingRow title={clockTitle()} description={t('appearance.clock.desc')}>
+        <SettingRow title={clockTitle()}>
           <SettingsSegmented label={clockTitle()} options={clocks} value={prefs.clock} onChange={(c) => appearance.setClock(c)} />
         </SettingRow>
         <SettingRow title={animatedBackgroundTitle()} description={t('appearance.animatedBackground.desc')}>

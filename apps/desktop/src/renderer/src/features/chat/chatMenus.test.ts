@@ -72,6 +72,9 @@ describe('a picture’s and a file’s right-click', () => {
   it('a picture on another computer downloads instead', () => {
     expect(labels(pictureMenuItems({ view: true, open: true, save: 'download', on }))).toEqual(['Open image', 'Open in its app', 'Copy image', '—', 'Download']);
   });
+  it('a picture whose bytes can’t be read has no Copy image', () => {
+    expect(labels(pictureMenuItems({ view: true, sealed: true, open: false, save: null, on }))).toEqual(['Open image']);
+  });
   it('a picture still loading has nothing to view or copy yet', () => {
     expect(labels(pictureMenuItems({ view: false, open: false, save: null, on }))).toEqual([]);
   });
@@ -87,7 +90,7 @@ describe('the rest of the chat', () => {
     expect(labels(failureMenuItems({ retry: false, detail: false, on: { retry: noop, copy: noop } }))).toEqual([]);
   });
   it('the header’s bot: its panel, its name and pin, find, its ID', () => {
-    const on = { threads: noop, settings: noop, rename: noop, pin: noop, find: noop, copyId: noop };
-    expect(labels(headerMenuItems({ pinned: true, on }))).toEqual(['Threads', 'Bot settings', '—', 'Rename', 'Unpin', '—', 'Find in chat', 'Copy bot ID']);
+    const on = { settings: noop, rename: noop, pin: noop, find: noop, copyId: noop };
+    expect(labels(headerMenuItems({ pinned: true, on }))).toEqual(['Bot settings', '—', 'Rename', 'Unpin', '—', 'Find in chat', 'Copy bot ID']);
   });
 });

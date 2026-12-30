@@ -10,11 +10,12 @@
 // animated clip, so its width, height and corners move together without a layout per frame.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, MotionConfig, animate, motion, useMotionValue, useReducedMotion, useTransform, type MotionValue, type TargetAndTransition } from 'motion/react';
-import { holdTime, sentBubble, timeAgo } from '@appubot/chat-core';
+import { holdTime, timeAgo } from '@appubot/chat-core';
 import type { BotMood } from '@appubot/chat-core';
 import { BotAvatar, Button, Icon, cn } from '../../components/ui';
 import { AlertTriangle, ArrowUp, CircleCheck, KeyRound, ListChecks, Mail, MessageCircle, Plus, Repeat, ShieldQuestion, Smile, type IconComponent } from '../../components/ui/icons';
 import { Shimmer } from '../../components/rare/AiStatus';
+import { useBotFill } from '../../lib/botFill';
 import { answerQuestion } from '../../lib/actions';
 import { useGatewayBoot } from '../../lib/boot';
 import { native } from '../../lib/native';
@@ -35,7 +36,7 @@ import { AskAppu, SessionBand, SessionPanel } from './heyAppu/IslandSession';
 import { sessionShows } from './heyAppu/heyAppuModel';
 import { useHeyAppu } from './heyAppu/useHeyAppu';
 import { useHeyAppuTalk } from './heyAppu/useHeyAppuTalk';
-import type { HeyAppuState } from '@appubot/protocol';
+import { heyAppuOn, type HeyAppuState } from '@appubot/protocol';
 import { useGlance, type Ask, type BotCell, type Glance, type Live, type Room } from './glanceNews';
 import './floating.css';
 import './glance.css';
@@ -225,7 +226,7 @@ function AskBox({ ask, bot, others, sent, draftAtStart, onPage, onSent, onPin }:
   const [draft, setDraft] = useState(draftAtStart ?? '');
   const field = useRef<HTMLInputElement>(null);
   useEffect(() => { if (draftAtStart !== null) field.current?.focus(); }, [draftAtStart]);
-  const tone = sentBubble(bot?.color ?? '#8E8E93');
+  const tone = useBotFill(bot?.color);
   const send = (answer: string) => {
     if (ask.kind !== 'question' || !answer.trim()) return;
     onPin(false);
@@ -474,7 +475,7 @@ export function GlanceApp() {
   const g = useMemo<Glance>(() => (BOTS_OFF ? { ...all, cells: [], wakes: [], asks: [], working: [] } : all), [all]);
   const haScene = heyAppuScene();
   const ha = useHeyAppu(useMemo(() => heyAppuDemo(haScene), [haScene]));
-  const haOn = !!ha?.enabled;
+  const haOn = heyAppuOn(ha);
   const session = sessionShows(ha);
   const reduced = useReducedMotion() ?? false;
   const hasBots = g.cells.length > 0;

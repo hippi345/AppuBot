@@ -2,10 +2,14 @@ import { useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import {
   cloudText, contactPill, customCard, freeCard, paywallIntervalLabel, paywallKindLabel,
   clampMembers, paywallCss, paywallIconPaths, paywallView, stepPeople, stepperText, trialDaysOf, trialPriceOf,
-  type CurrentPlan, type PaywallMode, type PaywallCell, type PaywallIcon, type PaywallKind, type PlanGroup,
+  type CurrentPlan, type PaywallMode, type PaywallCell, type PaywallIcon, type PaywallKind, type PlanGroup, type TrialPriceLine,
 } from '@appubot/chat-core';
-import { CLOUD_TEAM_MEMBERS, type CloudAccountView, type CloudInterval } from '@appubot/protocol';
+import { CLOUD_TEAM_MEMBERS, type CloudAccountView, type CloudCatalog, type CloudInterval } from '@appubot/protocol';
 import geistUrl from '../../assets/fonts/geist-latin-wght-normal.woff2?url';
+import {
+  Check, Cloud, Cpu, Database, Download, InfinityIcon, KeyRound, Laptop, LayoutGrid, Minus, MoonStar, Plus, Send, ShieldCheck, Smartphone, Sparkles, Tag, Users, Zap,
+  type IconComponent,
+} from '../../components/ui/icons';
 import { native } from '../../lib/native';
 import { SUPPORT_EMAIL, openSupport } from '../support/support';
 import { paywallStart } from './cloudAccount';
@@ -19,8 +23,10 @@ import { soldOutText } from './names';
  * at the left; "− 1 person +", whose steps across 1 and 2 switch Personal and Work, and Monthly | Yearly "2 months
  * free" at the right), then the cards in one row: Free first on Personal, Custom last on Work, Pro's or Scale's with
  * the stronger edge and the filled button; each with its price, its big AI figure, "Everything in …, and:" and its
- * rows in groups. Every price is the backend's catalog. A first plan's buttons read
- * "Start 3-day free trial", or "Start 3-day trial for $1" where the catalog prices it (chat-core `trialDaysOf`, `trialPriceOf`), with the trial's terms said once under the cards. Someone changing a plan sees theirs
+ * rows in groups. Every price is the backend's catalog. On a plan with the trial (`CloudCatalog.trialPlans`), a first
+ * plan's card leads with "$1 for 3 days, then $19/mo" and its button reads "Start for $1" (a free trial's: "Start
+ * 3-day free trial"; chat-core `trialDaysOf`, `trialPriceOf`, `trialPriceLine`); the others show their price and
+ * "Choose Ultra". Someone changing a plan sees theirs
  * marked "Current plan" and the others labelled Upgrade / Downgrade / Switch to yearly; what a pick does is the
  * caller's (`onPick`).
  */
@@ -114,7 +120,7 @@ export function PlanCards({ view, choice, layout = 'row', centered, mode, curren
 
       <div className="pw-grid">
         <div className="pw-cols" data-cols={Math.min(4, v.columns + (extra ? 1 : 0))}>
-          {v.free ? <FreeCell onPick={onFree} label={freeLabel} /> : null}
+          {v.free ? <FreeCell catalog={view.catalog} onPick={onFree} label={freeLabel} /> : null}
           {v.cells.map((c) => (
             <Cell
               key={c.id}
@@ -122,8 +128,8 @@ export function PlanCards({ view, choice, layout = 'row', centered, mode, curren
               highlight={c.highlight}
               off={c.off}
               badge={c.badge?.text}
-              price={<Price price={c.price} per={c.per} struck={c.struck} sub={c.sub} />}
-              stat={c.stat ? { big: c.stat } : undefined}
+              price={<Price price={c.price} per={c.per} struck={c.struck} sub={c.sub} trial={c.trial} />}
+              stat={c.stat ? { big: c.stat, ...(c.statSub ? { sub: c.statSub } : {}) } : undefined}
               after={c.after}
               cta={(
                 <button
@@ -165,13 +171,16 @@ export function ContactPill() {
 
 /* ---------- the site's controls ---------- */
 
+const PLAN_ICON: Partial<Record<PaywallIcon, IconComponent>> = {
+  send: Send, key: KeyRound, sparkle: Sparkles, shield: ShieldCheck, grid: LayoutGrid, check: Check, minus: Minus, plus: Plus, chip: Cpu, storage: Database,
+  users: Users, infinity: InfinityIcon, tag: Tag, moonSleep: MoonStar, phone: Smartphone, cloud: Cloud, laptop: Laptop, bolt: Zap, download: Download,
+};
+
 function Icon({ name, size = 16 }: { name: PaywallIcon; size?: number }) {
-  return (
-    <svg
-      width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" aria-hidden
-      dangerouslySetInnerHTML={{ __html: paywallIconPaths(name) }}
-    />
-  );
+  const Line = PLAN_ICON[name];
+  if (Line) return <Line size={size} aria-hidden />;
+  // a brand's own mark (Claude's)
+  return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden dangerouslySetInnerHTML={{ __html: paywallIconPaths(name) }} />;
 }
 
 /** `.seg`: a radio group pill, arrow keys and one tab stop */
@@ -207,14 +216,22 @@ function Segmented<T extends string>({ label, value, options, onChange }: { labe
 
 /* ---------- one plan's card ---------- */
 
-function Price({ price, per, struck, sub }: { price: string; per?: string; struck?: string; sub: string }) {
+/** the price line; a trial plan's leads with what the trial costs: "$1 for 3 days, then $19/mo" (chat-core `trialPriceLine`) */
+function Price({ price, per, struck, sub, trial }: { price: string; per?: string; struck?: string; sub: string; trial?: TrialPriceLine | undefined }) {
   return (
     <>
-      <div className="pw-price">
-        {struck ? <span className="pw-struck" aria-hidden="true">{struck}</span> : null}
-        <span className="pw-amount">{price}</span>
-        {per ? <span className="pw-per">{per}</span> : null}
-      </div>
+      {trial ? (
+        <div className="pw-price">
+          <span className="pw-amount">{trial.cost}</span>
+          <span className="pw-per">{trial.before}<span className="pw-then">{trial.then}</span>{trial.after}</span>
+        </div>
+      ) : (
+        <div className="pw-price">
+          {struck ? <span className="pw-struck" aria-hidden="true">{struck}</span> : null}
+          <span className="pw-amount">{price}</span>
+          {per ? <span className="pw-per">{per}</span> : null}
+        </div>
+      )}
       <p className="pw-sub">{sub}</p>
     </>
   );
@@ -276,9 +293,9 @@ export function OfferCards({ children }: { children: ReactNode }) {
 }
 
 /** Free, the first card of the Personal row: bots on this computer, on the AI plan you already have. The person's plan until they pick another. */
-function FreeCell({ onPick, label }: { onPick?: (() => void) | undefined; label?: string | undefined }) {
+function FreeCell({ catalog, onPick, label }: { catalog: CloudCatalog | undefined; onPick?: (() => void) | undefined; label?: string | undefined }) {
   const t = useT();
-  const free = freeCard();
+  const free = freeCard(catalog);
   return (
     <Cell
       name={free.name}

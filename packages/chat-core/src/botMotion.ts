@@ -35,6 +35,7 @@
  */
 import type { BotShape, Part } from '@appubot/protocol';
 import type { BotBeats } from './botRig';
+import { BOT_SHAPES } from './botShapes';
 import { bridgeTool, toolIconKey } from './toolText';
 
 /**
@@ -254,18 +255,101 @@ export const BOT_WORK_MOTION: Readonly<Record<BotWork, { body: readonly BotTrack
   },
 };
 
-/** The parts a body can move on its own (botAvatar.ts BOT_PARTS). */
-export type BotPartName = 'ear-l' | 'ear-r' | 'antenna' | 'petals' | 'points';
+/* ---------------------------------------------------------------- busy in a list (2026-12-27) */
+
+/** What a bot does with its whole body while it works in a small place (BOT_BUSY): by its mood, and on a tool step by the step's kind. */
+export type BotBusy = 'listen' | 'ponder' | 'type' | BotWork;
+
+/** The busy motion of a mood shown in a small place: none at rest, happy or waiting on you. */
+export function botBusy(mood: BotMood, work?: BotWork): BotBusy | undefined {
+  switch (mood) {
+    case 'listening': return 'listen';
+    case 'thinking': case 'working': return 'ponder';
+    case 'typing': return 'type';
+    case 'tool': return work ?? 'read';
+    default: return undefined;
+  }
+}
+
+/** One soft bob over `ms`: down into a squash `k`, up `y` units and a little taller, down again. */
+const bobs = (ms: number, y: number, k: number): BotTrack[] => [
+  { layer: 'tilt', prop: 'translate', ms, keys: [[0, O], [ms * 0.14, O, 'out'], [ms * 0.52, up(y), 'in'], [ms * 0.9, O], [ms, O]] },
+  { layer: 'tilt', prop: 'scale', ms, keys: [[0, sq(k)], [ms * 0.28, sq(-k * 0.6)], [ms * 0.6, ONE], [ms * 0.88, ONE, 'out'], [ms, sq(k)]] },
+];
+
+/**
+ * Working in a small place (a list's row, a tab, a pinned tile, a group's tile) the whole body moves, so it reads at a
+ * glance there: the face alone is a pixel or two. On the `tilt` layer, turning and squashing on the body's foot
+ * (`botAvatarLook`'s `base`), times busyReach for its size. Each track's length divides the longest one's.
+ *   listen  a slow stretch up toward you
+ *   ponder  leans to the side it looks to, then the other (in step with BOT_BEATS.ponder), bobbing as it goes
+ *   type    quick light bounces, rocking a little
+ *   read    leans along the line it reads (in step with BOT_BEATS.tool), nodding at each
+ *   write   leans over its work: three taps and a pause
+ *   browse  sways wide from one side to the other (in step with its looks)
+ *   run     hops from foot to foot
+ */
+export const BOT_BUSY: Readonly<Record<BotBusy, readonly BotTrack[]>> = {
+  listen: bobs(1500, 2.5, 0.05),
+  ponder: [
+    { layer: 'tilt', prop: 'rotate', ms: 5200, keys: [[0, 2], [700, -2], [1500, -9], [2600, -7], [3500, 9], [4500, 7], [5200, 2]] },
+    ...bobs(1300, 3.5, 0.05),
+  ],
+  type: [
+    { layer: 'tilt', prop: 'rotate', ms: 1840, keys: [[0, -4], [920, 4], [1840, -4]] },
+    ...bobs(920, 5, 0.08),
+  ],
+  read: [
+    { layer: 'tilt', prop: 'rotate', ms: 9600, keys: [[0, 0], [1300, 0], [2200, -8], [3000, -6], [4900, 8], [5900, 7], [6900, 0], [7700, -1], [8500, -6], [9600, 0]] },
+    ...bobs(1200, 2.5, 0.06),
+  ],
+  write: [
+    { layer: 'tilt', prop: 'rotate', ms: 6000, keys: [[0, -7], [3000, 0], [5300, 7], [6000, -7]] },
+    { layer: 'tilt', prop: 'scale', ms: 1500, keys: [[0, ONE], [130, sq(0.1), 'out'], [270, ONE], [400, sq(0.1), 'out'], [540, ONE], [670, sq(0.1), 'out'], [860, sq(-0.03)], [1500, ONE]] },
+  ],
+  browse: [
+    { layer: 'tilt', prop: 'rotate', ms: 4800, keys: [[0, 0], [500, 0], [1400, -9], [2100, -6], [3400, 9], [4100, 7], [4800, 0]] },
+    ...bobs(1200, 2.5, 0.04),
+  ],
+  run: [
+    { layer: 'tilt', prop: 'rotate', ms: 1640, keys: [[0, -5], [820, 5], [1640, -5]] },
+    ...bobs(820, 6, 0.09),
+  ],
+};
+
+/** How much further the busy motion goes in a small avatar and less far in a large one: 1 in a list's row (36 px). */
+export const busyReach = (size: number): number => Math.min(1.6, Math.max(0.7, r3((36 / size) ** 0.7)));
+
+/** Where a bot busy with `b` holds its body `t` ms into its loop: viewBox units, degrees and scales, `reach` (busyReach) applied. */
+export function busyAt(b: BotBusy, t: number, reach = 1): { x: number; y: number; turn: number; sx: number; sy: number } {
+  const at = { x: 0, y: 0, turn: 0, sx: 1, sy: 1 };
+  for (const tr of BOT_BUSY[b]) {
+    const v = sampleTrack(tr, t, true, 0);
+    if (tr.prop === 'rotate') at.turn = v * reach;
+    else if (tr.prop === 'translate') { at.x = v * reach; at.y = sampleTrack(tr, t, true, 1) * reach; }
+    else if (tr.prop === 'scale') { at.sx = 1 + (v - 1) * reach; at.sy = 1 + (sampleTrack(tr, t, true, 1) - 1) * reach; }
+  }
+  return at;
+}
+
+/** How long a busy loop takes to come round, ms. */
+export const busyMs = (b: BotBusy): number => Math.max(...BOT_BUSY[b].map((t) => t.ms));
+
+/** The parts a body can move on its own (botAvatar.ts BOT_PARTS, drawn in scripts/bot-shapes.mjs). */
+export type BotPartName = 'ear-l' | 'ear-r' | 'antenna' | 'petals' | 'points' | 'leaves' | 'tips';
 
 /**
  * How each part moves, on a loop of its own, each round its own pivot: an ear twitches now and then (the two apart),
- * the antenna sways, the petals turn a little one way and back, the star's points twinkle.
+ * the antenna sways, the petals turn a little one way and back, the star's points twinkle, a sprout's leaves rock in a breeze, a crown's
+ * tips rise a little and settle.
  */
 export const BOT_PART_LOOPS: Readonly<Record<BotPartName, readonly BotTrack[]>> = {
   'ear-l': [{ layer: 'part', prop: 'rotate', ms: 5200, keys: [[0, 0], [3600, 0], [3690, -14, 'out'], [3800, 2], [3920, -8, 'out'], [4150, 0], [5200, 0]] }],
   'ear-r': [{ layer: 'part', prop: 'rotate', ms: 7100, keys: [[0, 0], [2300, 0], [2390, 14, 'out'], [2500, -2], [2720, 0], [7100, 0]] }],
   antenna: [{ layer: 'part', prop: 'rotate', ms: 3000, keys: [[0, -8], [1500, 8], [3000, -8]] }],
   petals: [{ layer: 'part', prop: 'rotate', ms: 9000, keys: [[0, -7], [4500, 7], [9000, -7]] }],
+  leaves: [{ layer: 'part', prop: 'rotate', ms: 4400, keys: [[0, -6], [2200, 6], [4400, -6]] }],
+  tips: [{ layer: 'part', prop: 'scale', ms: 5600, keys: [[0, ONE], [2800, [1.04, 1.04]], [5600, ONE]] }],
   points: [
     { layer: 'part', prop: 'rotate', ms: 6400, keys: [[0, -4], [3200, 4], [6400, -4]] },
     { layer: 'part', prop: 'scale', ms: 3200, keys: [[0, ONE], [1600, [1.035, 1.035]], [3200, ONE]] },
@@ -402,29 +486,24 @@ export const BOT_MOTION = {
   blink: 160,
   /** how much the agent cursor's eyes swell when it takes a look */
   eyeSwell: 1.14,
-  /** the agent cursor's sweep of light over the visor */
+  /** the sweep of light over a working bot's body (the site) */
   sweep: 1800,
   /** the agent cursor's click squash */
   boing: 680,
 } as const;
 
+const drawn = Object.keys(BOT_SHAPES) as BotShape[];
+
 /** Where each body's bottom is (viewBox y): the ground it squashes onto. */
-export const BOT_BASE: Readonly<Record<BotShape, number>> = {
-  circle: 94, squircle: 86, square: 93, pill: 82, triangle: 88, hex: 92, cloud: 86, drop: 96,
-  egg: 94, ghost: 90, flower: 95, shield: 91, octagon: 93, heart: 90, diamond: 92, bell: 86, mushroom: 93, bear: 96,
-  cat: 93, star: 90, robot: 94,
-};
+export const BOT_BASE: Readonly<Record<BotShape, number>> = Object.fromEntries(drawn.map((s) => [s, BOT_SHAPES[s].box.y1])) as Record<BotShape, number>;
 
 /**
  * Where each body's middle is (viewBox y: the centroid of its area). A bot is drawn with it on the box's middle, and
- * every whole-body motion turns round it, so a drop or a triangle (heavy at the bottom) sits centred in its place, on the
- * middle of the text beside it, instead of low.
+ * every whole-body motion turns round it, so a drop or a gumdrop (heavy at the bottom) sits centred in its place, on the
+ * middle of the text beside it, instead of low. One wearing something on its head sits as drawn (botAvatarLook's
+ * `middle` says where for a look).
  */
-export const BOT_MIDDLE: Readonly<Record<BotShape, number>> = {
-  circle: 50, squircle: 51.2, square: 50, pill: 50, triangle: 61.3, hex: 50, cloud: 57.6, drop: 57.6,
-  egg: 51.5, ghost: 51.1, flower: 50, shield: 43.4, octagon: 50, heart: 45.3, diamond: 50, bell: 51.5, mushroom: 50.6, bear: 55.4,
-  cat: 53.4, star: 54, robot: 60.2,
-};
+export const BOT_MIDDLE: Readonly<Record<BotShape, number>> = Object.fromEntries(drawn.map((s) => [s, BOT_SHAPES[s].middle])) as Record<BotShape, number>;
 
 /** The mood a presence badge implies (no badge: resting). */
 export function botMood(presence: 'working' | 'needs-you' | null | undefined): BotMood {

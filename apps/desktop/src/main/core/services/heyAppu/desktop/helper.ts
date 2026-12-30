@@ -15,6 +15,7 @@
  * - After each send the focused element is read and reported, tagged with the line that caused it.
  */
 import { readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import type { HeyAppuAppRef, HeyAppuElementTable, HeyAppuFrameMeta, HeyAppuPlatform, HeyAppuTolerance } from '@appubot/protocol';
 import type { Clock, FocusReport, HelperEvent, HeyAppuHelper, SendRefusal, SendRequest, SendResult } from '../contracts';
 import type { RunningApp, RunningApps } from '../private';
@@ -43,7 +44,7 @@ export interface DesktopHelperOptions {
 }
 
 interface CuaWindow { pid: number; windowId: number; bounds: ScreenRect; z: number; title?: string; app?: string }
-interface ReadTable { id: string; pid: number; windowId: number; rows: DesktopRow[] }
+interface ReadTable { id: string; pid: number; windowId: number; rows: DesktopRow[]; truncated: boolean }
 
 const MAX_EDGE = 1280;
 const JPEG_QUALITY = 70;
@@ -352,6 +353,7 @@ export class DesktopHeyAppuHelper implements HeyAppuHelper, RunningApps {
     for (const w of (await this.windows()).filter((x) => x.pid === pid)) {
       const r = await call('get_window_state', { pid, window_id: w.windowId, full_output: true, max_elements: 3_000, include_screenshot: false });
       if (!Array.isArray(r.structured?.elements)) throw new Error('the window could not be read');
+      if (r.structured.truncated === true) throw new Error('the window was not read to the end');
       for (const e of r.structured.elements) {
         const o = obj(e);
         const f = obj(o?.frame);
@@ -372,14 +374,11 @@ export class DesktopHeyAppuHelper implements HeyAppuHelper, RunningApps {
 
   /* ---------- windows and tables ---------- */
 
-  /**
-   * Cua, one call at a time: on Windows its UI Automation takes one call at once and turns the rest away as busy
-   * (the stream's window list would turn away a send). One turned away before anything was sent is tried again.
-   */
-  private async cua(): Promise<CuaCall> {
+  /** Cua's call, tried again when it was turned away before anything was sent. */
+  private async cuaOnce(): Promise<CuaCall> {
     const call = await this.opts.cua();
     if (!call) throw new Error('computer use is not running');
-    const once = async (name: string, args: Record<string, unknown>) => {
+    return async (name, args) => {
       for (let i = 1; ; i++) {
         try {
           return await call(name, args);
@@ -389,11 +388,27 @@ export class DesktopHeyAppuHelper implements HeyAppuHelper, RunningApps {
         }
       }
     };
-    return (name, args) => {
-      const run = this.cuaQueue.then(() => once(name, args));
-      this.cuaQueue = run.catch(() => undefined);
-      return run;
-    };
+  }
+
+  /**
+   * Cua, one call at a time: on Windows its UI Automation takes one call at once and turns the rest away as busy
+   * (the stream's window list would turn away a send).
+   */
+  private async cua(): Promise<CuaCall> {
+    const once = await this.cuaOnce();
+    return (name, args) => this.queued(() => once(name, args));
+  }
+
+  /** Cua held for calls nothing may come between: a walk's tokens go stale at the window's next walk. */
+  private async cuaHeld<T>(fn: (call: CuaCall) => Promise<T>): Promise<T> {
+    const once = await this.cuaOnce();
+    return this.queued(() => fn(once));
+  }
+
+  private queued<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.cuaQueue.then(fn);
+    this.cuaQueue = run.catch(() => undefined);
+    return run;
   }
 
   private async windows(): Promise<CuaWindow[]> {
@@ -432,8 +447,8 @@ export class DesktopHeyAppuHelper implements HeyAppuHelper, RunningApps {
   }
 
   /** One walk of a window, with a picture at full size (it sets the pixel space Cua aims pointer lines in). */
-  private async walk(win: CuaWindow, area: FrameArea): Promise<{ rows: DesktopRow[]; truncated: boolean }> {
-    const r = await (await this.cua())('get_window_state', {
+  private async walk(win: CuaWindow, area: FrameArea, held?: CuaCall): Promise<{ rows: DesktopRow[]; truncated: boolean }> {
+    const r = await (held ?? await this.cua())('get_window_state', {
       pid: win.pid, window_id: win.windowId, full_output: true, max_elements: 3_000, max_image_dimension: 0,
     });
     const elements = Array.isArray(r.structured?.elements) ? r.structured.elements : [];
@@ -461,7 +476,8 @@ export class DesktopHeyAppuHelper implements HeyAppuHelper, RunningApps {
     this.origins.set(win.windowId, origin ?? { x: win.bounds.x, y: win.bounds.y });
     if (this.origins.size > 32) this.origins.delete(this.origins.keys().next().value!);
     const secure = this.secureOf.get(win.pid) ?? [];
-    return buildTable({ nodes, platform: this.platform, area, secure });
+    const table = buildTable({ nodes, platform: this.platform, area, secure });
+    return { rows: table.rows, truncated: table.truncated || r.structured?.truncated === true };
   }
 
   private areaOf(meta: HeyAppuFrameMeta): FrameArea {
@@ -480,9 +496,9 @@ export class DesktopHeyAppuHelper implements HeyAppuHelper, RunningApps {
     const read = await this.walk(win, this.areaOf(meta));
     const before = this.tables[this.tables.length - 1];
     const id = `w${++this.tableSeq}`;
-    this.tables.push({ id, pid: win.pid, windowId: win.windowId, rows: read.rows });
+    this.tables.push({ id, pid: win.pid, windowId: win.windowId, rows: read.rows, truncated: read.truncated });
     if (this.tables.length > TABLES) this.tables.shift();
-    const unchanged = !!previous && previous.app.pid === target.pid && before?.pid === win.pid && sameRows(before.rows, read.rows);
+    const unchanged = !!previous && previous.app.pid === target.pid && before?.pid === win.pid && before.truncated === read.truncated && sameRows(before.rows, read.rows);
     return {
       id, frameSeq, app: target, rows: read.rows.map((r) => r.row),
       ...(read.truncated ? { truncated: true } : {}),
@@ -557,7 +573,7 @@ export class DesktopHeyAppuHelper implements HeyAppuHelper, RunningApps {
   }
 
   /** The window walked again right before acting on a row of it: the row as it is now, or why it isn't the one shown. */
-  private async fresh(win: CuaWindow, request: SendRequest): Promise<{ row: DesktopRow } | { refused: SendRefusal }> {
+  private async fresh(win: CuaWindow, request: SendRequest, held: CuaCall): Promise<{ row: DesktopRow } | { refused: SendRefusal }> {
     const line = request.cmd.line;
     if (line.verb !== 'elPress' && line.verb !== 'elType' && line.verb !== 'elFocus') return { refused: 'unsupported' };
     const shown = this.table();
@@ -565,7 +581,7 @@ export class DesktopHeyAppuHelper implements HeyAppuHelper, RunningApps {
     if (!shown || !was || shown.pid !== win.pid || (request.element && request.element.n !== line.el)) return { refused: 'stale-element' };
     const meta = this.metas[this.metas.length - 1];
     if (!meta) return { refused: 'stale-element' };
-    const now = await this.walk(win, this.areaOf(meta));
+    const now = await this.walk(win, this.areaOf(meta), held);
     const again = recheck(was, now.rows);
     if ('changed' in again) return { refused: 'stale-element' };
     if (!again.row.row.enabled) return { refused: 'disabled' };
@@ -626,11 +642,13 @@ export class DesktopHeyAppuHelper implements HeyAppuHelper, RunningApps {
       }
       case 'type': {
         if (request.axOnly) {
-          const field = await this.focusedRow(win, request);
-          if (!field || field.row.value) return refused('unsupported');
-          if (!live()) return refused('stopped');
-          await call('type_text', { text: line.text, element_token: field.token });
-          return ok('ax');
+          return this.cuaHeld(async (held) => {
+            const field = await this.focusedRow(win, request, held);
+            if (!field || field.row.value) return refused('unsupported');
+            if (!live()) return refused('stopped');
+            await held('type_text', { text: line.text, element_token: field.token });
+            return ok('ax');
+          });
         }
         for (const chunk of chunks(line.text, TYPE_CHUNK)) {
           if (!live()) return refused('stopped');
@@ -648,21 +666,22 @@ export class DesktopHeyAppuHelper implements HeyAppuHelper, RunningApps {
       }
       case 'elPress':
       case 'elFocus':
-      case 'elType': {
-        const got = await this.fresh(win, request);
-        if ('refused' in got) return refused(got.refused);
-        if (!live()) return refused('stopped');
-        if (line.verb === 'elType') await call('type_text', { text: line.text, element_token: got.row.token, ...(drive ? { delivery_mode: 'foreground' } : {}) });
-        else await call('click', { element_token: got.row.token, ...(drive ? { delivery_mode: 'foreground' } : {}) });
-        return ok(drive ? 'real' : 'ax');
-      }
+      case 'elType':
+        return this.cuaHeld(async (held) => {
+          const got = await this.fresh(win, request, held);
+          if ('refused' in got) return refused(got.refused);
+          if (!live()) return refused('stopped');
+          if (line.verb === 'elType') await held('type_text', { text: line.text, element_token: got.row.token, ...(drive ? { delivery_mode: 'foreground' } : {}) });
+          else await held('click', { element_token: got.row.token, ...(drive ? { delivery_mode: 'foreground' } : {}) });
+          return ok(drive ? 'real' : 'ax');
+        });
       default:
         return refused('unsupported');
     }
   }
 
   /** The row of the focused text field in the window, from the reader's focus and a fresh walk. */
-  private async focusedRow(win: CuaWindow, request: SendRequest): Promise<DesktopRow | undefined> {
+  private async focusedRow(win: CuaWindow, request: SendRequest, held: CuaCall): Promise<DesktopRow | undefined> {
     const uia = this.opts.uia;
     if (!uia) return undefined;
     const f = await uia.focus(FOCUS_MS).catch(() => undefined);
@@ -670,7 +689,7 @@ export class DesktopHeyAppuHelper implements HeyAppuHelper, RunningApps {
     const meta = this.metas[this.metas.length - 1];
     if (!meta) return undefined;
     const rect = this.host.screen.toPoints(f.rect);
-    const now = await this.walk(win, this.areaOf(meta));
+    const now = await this.walk(win, this.areaOf(meta), held);
     void request;
     return now.rows.find((r) => (r.row.role === 'textfield' || r.row.role === 'searchfield' || r.row.role === 'combobox')
       && Math.abs(r.rect.x - rect.x) <= 1.5 && Math.abs(r.rect.y - rect.y) <= 1.5 && Math.abs(r.rect.width - rect.width) <= 1.5 && Math.abs(r.rect.height - rect.height) <= 1.5);
@@ -682,7 +701,10 @@ export class DesktopHeyAppuHelper implements HeyAppuHelper, RunningApps {
     if (request.gen < this.stoppedGen) return { ok: false, route: 'none', refused: 'stopped', at: now() };
     const web = /^(https?:|mailto:)/i.test(target);
     const path = /^([a-z]:[\\/]|[\\/~])/i.test(target);
-    const args: Record<string, unknown> = web ? { urls: [target] } : path ? { path: target } : { name: target };
+    // Linux: Cua takes a folder or file as the name of what to open, its whole path
+    const args: Record<string, unknown> = web ? { urls: [target] }
+      : this.platform === 'linux' ? { name: path ? target.replace(/^~(?=\/|$)/, homedir()) : target }
+      : path ? { path: target } : { name: target };
     try {
       await (await this.cua())('launch_app', args);
       return { ok: true, route: request.mode === 'drive' ? 'real' : 'posted', at: now() };

@@ -23,6 +23,7 @@ import {
   type BotPick, type ConflictChoice, type Include, type ItemState, type PlanItem,
 } from '../../transfer/transferPlan';
 import { GroupMembers } from '../../transfer/GroupMembers';
+import { useDevicesPage } from '../../devices/devicesPage';
 import { useTransfer } from '../../transfer/useTransfer';
 import { DesktopControlGroup, GitCarryGroup, MacFilesGroup, VaultCarryGroup } from '../../transfer/CarryGroups';
 import { TRANSFER_BOTS_TITLE, TRANSFER_GROUPS_TITLE, TRANSFER_SECRETS_TITLE, TRANSFER_SKILLS_TITLE } from '../nav';
@@ -52,6 +53,8 @@ export function TransferSection() {
   const t = useT();
   const macName = useMacName();
   const target = useThisComputer();
+  // this computer is lent as a device there (features/devices/ThisLaptop.tsx)
+  const devicesPage = useDevicesPage();
   const onCloud = useCloudLink((s) => s.computer === 'cloud');
   const { mac, all, loadError, reload, refs, plan, pickOf, setPick, setAll, allSelected, shared, setShared, groups, groupRefs, groupPickOf, setGroupPick, limit, states, running, ran, failed, finished, run, startOver } = useTransfer();
 
@@ -164,11 +167,11 @@ export function TransferSection() {
 
       <VaultCarryGroup />
       <GitCarryGroup />
-      <MacFilesGroup />
-      <DesktopControlGroup />
+      {devicesPage ? null : <MacFilesGroup />}
+      {devicesPage ? null : <DesktopControlGroup />}
 
       <SettingsGroup title={TRANSFER_SECRETS_TITLE} bare>
-        <div className="flex gap-2.5 rounded-card border border-[var(--ab-hairline)] px-4 py-3 text-copy leading-snug text-muted">
+        <div className="flex gap-2.5 rounded-card border border-[var(--ab-hairline)] px-4 py-3 text-copy text-muted">
           <Icon icon={LockKeyhole} size={15} className="mt-0.5 shrink-0" />
           <span>{t('prefs.transfer.secrets', { target: target.name })}</span>
         </div>
@@ -243,7 +246,7 @@ function BotRow({ item, pick, locked, clash, copyAs, planned, state, trimmed, on
     <div className={cn(SETTINGS_ROW, 'flex flex-col gap-3')}>
       <label className={cn('flex items-center gap-3', locked ? 'cursor-default' : 'cursor-pointer')}>
         <Checkbox checked={pick.selected} disabled={locked} onChange={() => onPick({ selected: !pick.selected })} aria-label={t('prefs.transfer.bring', { name: item.bot.name })} />
-        <BotAvatar figure={figure} color={item.bot.color} size={28} still />
+        <BotAvatar figure={figure} color={item.bot.color} accessory={item.bot.accessory || null} size={28} still />
         <div className="min-w-0 flex-1">
           <div className={cn(SETTINGS_ROW_TITLE, 'truncate')}>{item.bot.name}</div>
           <p className={cn(SETTINGS_ROW_DESCRIPTION, 'truncate')}>{[item.bot.job, summary].filter(Boolean).join(' · ') || t('prefs.transfer.newBot')}</p>

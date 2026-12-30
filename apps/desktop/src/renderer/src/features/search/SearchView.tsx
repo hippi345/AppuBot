@@ -2,13 +2,15 @@
 // hits grouped by bot and then by chat, each a line of the message with the words found; a click opens the chat at it.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { MessageSearchHit } from '@appubot/protocol';
-import { rosterTime, threadTitle } from '@appubot/chat-core';
+import { intlLocale, rosterTime, threadTitle } from '@appubot/chat-core';
 import { Search } from '../../components/ui/icons';
 import { BotAvatar, EmptyState, Icon, cn } from '../../components/ui';
-import { PAGE_COLUMN, PAGE_LABEL, PAGE_ROW, PageFrame, PageHistoryNav, chatFrame } from '../../components/layout/PageHeader';
+import { PAGE_COLUMN, PAGE_LABEL, PAGE_ROW, PageFrame, CHAT_FRAME } from '../../components/layout/PageHeader';
+import { ComputerPicker } from '../cloud/ComputerPicker';
 import { Marked, PaletteSkeleton } from '../../components/layout/PaletteRow';
 import { errorMessage, rpc } from '../../lib/gateway';
 import { useNow } from '../../lib/hooks';
+import { dateFormat } from '../../lib/intlFormat';
 import { pushToast, setState, upsertThreads, useStore } from '../../lib/store';
 import { tn, useT } from '../../lib/i18n';
 import { groupHits, openMessage, searchMessages } from './messageSearch';
@@ -27,12 +29,11 @@ const FIELD = 'ab-pill squircle no-drag flex h-10 w-full items-center gap-2.5 ro
 export function SearchView() {
   const t = useT();
   const q = useStore((s) => s.searchQuery);
-  const [result, setResult] = useState<{ query: string; hits: MessageSearchHit[] } | null>(null);
+  const [result, setResult] = useState<{ query: string; hits: MessageSearchHit[]; archivedBefore?: number } | null>(null);
   const [slow, setSlow] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const threads = useStore((s) => s.threads);
   const bots = useStore((s) => s.bots);
-  const panelOpen = useStore((s) => s.rightOpen);
   const now = useNow();
   const text = q.trim();
   const searching = !!text && result?.query !== text;
@@ -54,7 +55,7 @@ export function SearchView() {
         for (const botId of new Set(hits.filter((h) => !known.has(h.threadId)).map((h) => h.botId))) {
           await rpc('threads.list', { botId, limit: 1000 }).then(upsertThreads, () => undefined);
         }
-        if (live) setResult({ query: text, hits });
+        if (live) setResult({ query: text, hits, archivedBefore: r?.archivedBefore });
       }, (e: unknown) => {
         if (!live) return;
         setResult({ query: text, hits: [] });
@@ -67,8 +68,8 @@ export function SearchView() {
   const groups = useMemo(() => groupHits(result?.hits ?? []), [result]);
 
   return (
-    <PageFrame title={t('common.search')} lead={<PageHistoryNav />} computer className={chatFrame(panelOpen)}>
-      <div className={cn(PAGE_COLUMN, 'pb-2 pt-4')}>
+    <PageFrame titleHidden title={t('common.search')} className={CHAT_FRAME}>
+      <div className={cn(PAGE_COLUMN, 'search-top flex items-center gap-2 pb-2 pt-4')}>
         <label className={FIELD}>
           <Icon icon={Search} size={16} className="shrink-0" />
           <input
@@ -84,6 +85,7 @@ export function SearchView() {
             className="h-full min-w-0 flex-1 bg-transparent text-copy text-fg outline-none placeholder:text-muted [&::-webkit-search-cancel-button]:hidden"
           />
         </label>
+        <ComputerPicker variant="page" className="shrink-0" />
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto pb-24" aria-busy={searching || undefined}>
         <div className={PAGE_COLUMN}>
@@ -102,6 +104,7 @@ export function SearchView() {
             );
           })}
           {!slow && !searching && result?.query === text && !result.hits.length ? <EmptyState icon={Search} title={t('search.empty')} className="py-16" /> : null}
+          {!slow && !searching && result?.query === text && result.archivedBefore ? <p className="px-2.5 pt-2 text-center text-note text-muted">{t('search.archived', { date: dateFormat(intlLocale(), { day: 'numeric', month: 'short', year: 'numeric' }).format(result.archivedBefore) })}</p> : null}
         </div>
       </div>
     </PageFrame>
@@ -120,7 +123,7 @@ function ChatResults({ title, hits, botName, now }: { title: string; hits: Messa
         {shown.map((h) => (
           <li key={h.messageId}>
             <button type="button" onClick={() => void openMessage(h.threadId, h.messageId)} className={cn(PAGE_ROW, 'py-1.5')}>
-              <span dir="auto" className="min-w-0 flex-1 truncate text-ui leading-[17px] text-muted">
+              <span dir="auto" className="min-w-0 flex-1 truncate text-ui text-muted">
                 <span className="text-fg-2">{h.role === 'user' ? t('nav.palette.you') : botName}:</span>{' '}
                 <Marked text={h.snippet} ranges={h.ranges} />
               </span>

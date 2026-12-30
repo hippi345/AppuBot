@@ -4,7 +4,7 @@
  * right-click reaches the same actions without hunting for them.
  */
 import { QUICK_REACTIONS } from '@appubot/chat-core';
-import { Code, Copy, Download, ExternalLink, Eye, FolderOpen, Image, Link, MessageSquare, Pencil, Pin, Quote, RefreshCw, Search, Settings, Smile, Trash2 } from '../../components/ui/icons';
+import { Code, Copy, Download, ExternalLink, Eye, FolderOpen, Image, Link, Pencil, Pin, Quote, RefreshCw, Search, Settings, Smile, Trash2 } from '../../components/ui/icons';
 import type { MenuItem, MenuItems } from '../../components/ui/Menu';
 import { tidy } from '../../components/ui/contextMenuEvents';
 import { t } from '../../lib/i18n';
@@ -29,6 +29,8 @@ export function codeMenuItems(on: { copy: Act }): MenuItems {
 export interface PictureMenu {
   /** it can show in the image viewer (its bytes are here) */
   view: boolean;
+  /** its bytes can't be read, so there is no picture to copy (another website's, in a browser: its Copy link stays) */
+  sealed?: boolean;
   /** a file: Open in its app */
   open: boolean;
   /** where it is saved: this computer's file (Show in Finder), another computer's (Download), or neither */
@@ -41,7 +43,7 @@ export function pictureMenuItems(p: PictureMenu): MenuItems {
   return tidy([
     ...(p.view ? [{ label: t('chat.media.openImage'), icon: Eye, onSelect: p.on.view }] : []),
     ...(p.open ? [{ label: t('files.viewer.openInApp'), icon: ExternalLink, onSelect: p.on.open }] : []),
-    ...(p.view ? [{ label: t('ctx.copyImage'), icon: Image, onSelect: p.on.copy }] : []),
+    ...(p.view && !p.sealed ? [{ label: t('ctx.copyImage'), icon: Image, onSelect: p.on.copy }] : []),
     sep,
     ...(p.save === 'reveal' ? [{ label: SHOW_IN_FOLDER, icon: FolderOpen, onSelect: p.on.reveal }] : []),
     ...(p.save === 'download' ? [{ label: t('chat.media.download'), icon: Download, onSelect: p.on.download }] : []),
@@ -135,13 +137,12 @@ export function failureMenuItems(f: FailureMenu): MenuItems {
 
 export interface HeaderMenu {
   pinned: boolean;
-  on: { threads: Act; settings: Act; rename: Act; pin: Act; find: Act; copyId: Act };
+  on: { settings: Act; rename: Act; pin: Act; find: Act; copyId: Act };
 }
 
-/** the chat header's bot: its panel's Threads and Bot settings, Rename and Pin, Find in chat, Copy bot ID */
+/** the chat header's bot: its panel's Bot settings, Rename and Pin, Find in chat, Copy bot ID */
 export function headerMenuItems(h: HeaderMenu): MenuItems {
   return tidy([
-    { label: t('nav.panel.threads'), icon: MessageSquare, onSelect: h.on.threads },
     { label: t('sidebar.botSettings'), icon: Settings, onSelect: h.on.settings },
     sep,
     { label: t('common.rename'), icon: Pencil, onSelect: h.on.rename },

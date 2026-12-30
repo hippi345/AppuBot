@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import type { HeyAppuCommand, HeyAppuLine } from '@appubot/protocol';
+import { homedir } from 'node:os';
+import type { HeyAppuCommand, HeyAppuElementTable, HeyAppuLine } from '@appubot/protocol';
 import type { HelperEvent, SendRequest } from '../contracts';
 import { DesktopHeyAppuHelper, chunks, cuaKey, linuxStarted, type UiaLike } from './helper';
 import { CuaCallError, type DesktopHost } from './ports';
@@ -10,9 +11,11 @@ import { UiaError, type UiaFocus } from './uia';
 const SOI = [0xff, 0xd8, 0xff, 0xd9];
 
 /** A Windows desktop at 100%: one 1280 x 800 display, Notepad-like app 42 in front with a password field. */
-function desk(o: { hooks?: boolean; platform?: 'windows' | 'linux' } = {}) {
+function desk(o: { hooks?: boolean; platform?: 'windows' | 'linux'; snapshots?: boolean; speed?: number } = {}) {
   const linux = o.platform === 'linux';
   let walkFails = false;
+  let readRows: number | undefined;
+  let snapshot = 0;
   const encoded: Bitmap[] = [];
   const calls: { name: string; args: Record<string, unknown> }[] = [];
   let onInput: ((e: RawInput) => void) | undefined;
@@ -46,16 +49,20 @@ function desk(o: { hooks?: boolean; platform?: 'windows' | 'linux' } = {}) {
       inFlight--;
     }
   };
-  const answer = (name: string, _args: Record<string, unknown>) => {
+  const tok = (t: string) => (o.snapshots ? `s${snapshot}:${t}` : t);
+  const answer = (name: string, args: Record<string, unknown>) => {
+    const token = args.element_token;
+    if (o.snapshots && typeof token === 'string' && !token.startsWith(`s${snapshot}:`)) throw new CuaCallError('element_token is stale or unknown', 'stale_element_token');
     if (name === 'click' && busy > 0) { busy--; throw new CuaCallError('UIA pixel click busy for pid 42. No fallback input was sent. The click effect is unknown.', 'background_unavailable'); }
     if (name === 'list_windows') return { text: '', structured: { windows: [{ pid: 42, window_id: 7, z_index: 5, app_name: 'Notes', bounds: { x: 100, y: 50, width: 800, height: 600 } }, { pid: 77, window_id: 9, z_index: 1, app_name: 'Other', bounds: { x: 0, y: 0, width: 1280, height: 800 } }] } };
     if (name === 'get_window_state') {
       if (walkFails) throw new CuaCallError('the window could not be read');
-      return { text: '', structured: { elements: [
+      snapshot++;
+      return { text: '', structured: { ...(readRows === undefined ? {} : { truncated: true, truncation_reason: 'timeout' }), elements: [
         { element_index: 0, role: 'Window', label: 'Notes', frame: { x: 100, y: 50, w: 800, h: 600 }, screenshot_frame: { x: 8, y: 0, w: 800, h: 600 } },
-        { element_index: 1, parent_index: 0, element_token: 'tok-pw', role: linux ? 'password text' : 'Edit', label: 'Password', frame: { x: 200, y: 200, w: 120, h: 24 } },
-        { element_index: 2, parent_index: 0, element_token: `tok-${label}`, role: 'Button', label, actions: ['invoke'], frame: { x: 200, y: 300, w: 80, h: 30 } },
-      ] } };
+        { element_index: 1, parent_index: 0, element_token: tok('tok-pw'), role: linux ? 'password text' : 'Edit', label: 'Password', frame: { x: 200, y: 200, w: 120, h: 24 } },
+        { element_index: 2, parent_index: 0, element_token: tok(`tok-${label}`), role: 'Button', label, actions: ['invoke'], frame: { x: 200, y: 300, w: 80, h: 30 } },
+      ].slice(0, readRows) } };
     }
     if (name === 'list_apps') return { text: '', structured: { apps: [{ name: 'Notes', pid: 42, bundle_id: 'notes.exe' }, { name: 'Self', pid: process.pid }] } };
     return { text: 'ok' };
@@ -69,7 +76,7 @@ function desk(o: { hooks?: boolean; platform?: 'windows' | 'linux' } = {}) {
     process: async () => ({ started: 1_700_000_000_000, elevated: false }),
   };
   const events: HelperEvent[] = [];
-  const helper = new DesktopHeyAppuHelper({ platform: linux ? 'linux' : 'windows', host, cua: async () => cua, ...(linux ? {} : { uia }), tickMs: 5 });
+  const helper = new DesktopHeyAppuHelper({ platform: linux ? 'linux' : 'windows', host, cua: async () => cua, ...(linux ? {} : { uia }), tickMs: 5, ...(o.speed ? { clock: { now: () => Date.now() * o.speed! } } : {}) });
   helper.on((e) => events.push(e));
   return {
     helper, events, calls, encoded,
@@ -81,6 +88,8 @@ function desk(o: { hooks?: boolean; platform?: 'windows' | 'linux' } = {}) {
     overlapped: () => overlapped,
     setFill: (v: number) => { fill = v; },
     setWalkFails: (v: boolean) => { walkFails = v; },
+    /** the window's read ends early, with only its first rows (undefined: a whole read) */
+    setReadRows: (n: number | undefined) => { readRows = n; },
     frames: () => events.flatMap((e) => (e.kind === 'frame' ? [e.frame] : [])),
   };
 }
@@ -96,7 +105,7 @@ const req = (line: HeyAppuLine, extra: Partial<SendRequest> = {}): SendRequest =
 let open: DesktopHeyAppuHelper[] = [];
 afterEach(() => { for (const h of open) h.close(); open = []; });
 
-async function started(o: { hooks?: boolean; platform?: 'windows' | 'linux' } = {}) {
+async function started(o: { hooks?: boolean; platform?: 'windows' | 'linux'; snapshots?: boolean; speed?: number } = {}) {
   const d = desk(o);
   open.push(d.helper);
   await d.helper.startTap('standard');
@@ -181,6 +190,28 @@ describe('Hey Appu\'s helper on Windows', () => {
     expect(await d.helper.send(req({ verb: 'elPress', el: 1 }))).toMatchObject({ ok: false, refused: 'stale-element' });
   });
 
+  it.each(['windows', 'linux'] as const)('says a table is not complete when the window was not read to the end (%s)', async (platform) => {
+    const d = await started({ platform });
+    await until(() => d.frames().length > 0);
+    const app = { pid: 42, name: 'Notes' };
+    const read = () => d.helper.elements(app, d.frames()[0]!.meta.seq, last);
+    let last: HeyAppuElementTable | undefined;
+    last = await read();
+    expect(last.rows.map((r) => r.label)).toEqual(['Send']);
+    expect(last.truncated).toBeUndefined();
+    d.setReadRows(3);
+    last = await read();
+    expect(last).toMatchObject({ truncated: true });
+    expect(last.unchanged).toBeUndefined();
+    d.setReadRows(0);
+    last = await read();
+    expect(last).toMatchObject({ rows: [], truncated: true });
+    d.setReadRows(undefined);
+    last = await read();
+    expect(last.rows.map((r) => r.label)).toEqual(['Send']);
+    expect(last.truncated).toBeUndefined();
+  });
+
   it('aims a pixel line in the window\'s full-size picture and reports the focus it left', async () => {
     const d = await started();
     await until(() => d.frames().length > 0);
@@ -241,6 +272,14 @@ describe('Hey Appu\'s helper on Windows', () => {
 });
 
 describe('Hey Appu\'s helper on Linux', () => {
+  it('opens an address, a folder and an app the way Cua takes them there', async () => {
+    const d = await started({ platform: 'linux' });
+    for (const target of ['https://example.com', '~/Downloads', '/tmp/a b.txt', 'Files']) expect(await d.helper.send(req({ verb: 'open', target }))).toMatchObject({ ok: true });
+    expect(d.calls.filter((c) => c.name === 'launch_app').map((c) => c.args)).toEqual([
+      { urls: ['https://example.com'] }, { name: `${homedir()}/Downloads` }, { name: '/tmp/a b.txt' }, { name: 'Files' },
+    ]);
+  });
+
   it('blacks out AT-SPI password fields before a frame is encoded, with no UI Automation', async () => {
     const d = await started({ platform: 'linux' });
     await until(() => d.frames().length > 0);
@@ -263,6 +302,31 @@ describe('Hey Appu\'s helper on Linux', () => {
     d.setWalkFails(false);
     await until(() => d.frames().length > 0);
     expect(d.frames()[0]!.meta.masked).toBe(1);
+  });
+
+  it('holds frames while the app in front isn\'t read to the end, and lets them go after', async () => {
+    const d = desk({ platform: 'linux' });
+    open.push(d.helper);
+    d.setReadRows(1);
+    await d.helper.startTap('standard');
+    await d.helper.startStream({ seeAppu: false });
+    await until(() => d.events.some((e) => e.kind === 'held') && d.calls.filter((c) => c.name === 'get_window_state').length > 0);
+    await new Promise((r) => setTimeout(r, 100));
+    expect(d.events.find((e) => e.kind === 'held')).toMatchObject({ reason: 'scan-failed' });
+    expect(d.frames()).toHaveLength(0);
+    d.setReadRows(undefined);
+    await until(() => d.frames().length > 0);
+    expect(d.frames()[0]!.meta.masked).toBe(1);
+  });
+
+  it('acts on a row with the token of its own walk, with no walk of the stream in between', async () => {
+    const d = await started({ platform: 'linux', snapshots: true, speed: 100 });
+    await until(() => d.frames().length > 0);
+    await d.helper.elements({ pid: 42, name: 'Notes' }, d.frames().at(-1)!.meta.seq);
+    for (let i = 0; i < 40; i++) {
+      expect(await d.helper.send(req({ verb: 'elPress', el: 1 }, { cmd: cmd({ verb: 'elPress', el: 1 }, `r.0.${i}`) }))).toMatchObject({ ok: true, route: 'ax' });
+      await new Promise((r) => setTimeout(r, 3));
+    }
   });
 
   it('fails closed on Wayland, where no global hook can see Esc', async () => {

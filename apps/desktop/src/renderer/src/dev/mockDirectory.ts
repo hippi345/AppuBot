@@ -1,8 +1,10 @@
+import { heavyCopies, mockHeavy } from './mockStress';
+
 /**
  * The bot directory in the browser preview: an index in the shape appu.bot/directory/index.json has, and the bot
  * files it points at.
  */
-const AUTHOR = { name: 'AppuBot', x: 'AppuBot_', url: null, official: true };
+const AUTHOR = { name: 'AppuBot', x: 'appudotbot', url: null, official: true };
 const at = '2026-12-06T14:00:00Z';
 const entry = (slug: string, name: string, description: string, category: string, shape: string, color: string, apps: string[], routines: { name: string; schedule: string }[], adds: number) => ({
   slug, name, description, category, tags: [], look: { shape, color }, author: AUTHOR, version: '1.0.0', routines, apps, approval: 'ask', adds,
@@ -72,3 +74,8 @@ export const MOCK_SKILLS_INDEX = {
     skill('brainstorming', 'Brainstorming', 'Turn a rough idea into a plan through questions, one at a time.', 'planning', '#16A34A', 'Jesse Vincent', 'skills/brainstorming'),
   ],
 };
+
+if (mockHeavy()) {
+  MOCK_DIRECTORY_INDEX.bots.push(...heavyCopies(MOCK_DIRECTORY_INDEX.bots, 9, (b, i) => ({ ...b, slug: `${b.slug}-${i + 2}`, name: `${b.name} ${i + 2}` })));
+  MOCK_SKILLS_INDEX.skills.push(...heavyCopies(MOCK_SKILLS_INDEX.skills, 9, (k, i) => ({ ...k, slug: `${k.slug}-${i + 2}`, folder: `${k.folder}-${i + 2}`, name: `${k.name} ${i + 2}` })));
+}

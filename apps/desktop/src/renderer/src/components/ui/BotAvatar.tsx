@@ -1,5 +1,7 @@
 /**
- * Bot avatar: a body in the bot's colour wearing a dark visor with two eyes (botSolid.ts: one flat colour, no shading).
+ * Bot avatar: a soft, plush body in the bot's colour with two white pill eyes, and whatever it wears (Bot.accessory),
+ * drawn by botSolid.ts in the finish its size asks for (chat-core botFinish: plain under 32 px, soft from there, fuzz
+ * from 64 px; the filters those two use are put in the document once, below).
  * The geometry and colours are chat-core's (botAvatarLook), the motion too: the face moves with chat-core's springs
  * (botRig.ts: the head turns as if the face were painted on a sphere under the body's front, the eyes lead and the head
  * follows; one frame loop for the whole window, botTicker, which steps only the avatars that are moving), the body with
@@ -13,7 +15,7 @@
  * it squishes and springs back. Each bot blinks and loops on its own clock (motionSeed). happy draws the app icon's
  * face (scripts/make-icon.mjs): both eyes closed in a smile, for AppuBot itself. A bot wearing a custom character
  * (Bot.characterId, chat-core characters.ts) is drawn as that character, looked up in the store's library: an outline
- * gets the visor and the motion, a picture is shown round (characterPhotos.ts) and keeps the hops and the cheer; a
+ * gets the eyes and the motion, a picture is shown round (characterPhotos.ts) and keeps the hops and the cheer; a
  * gone one draws its shape. Where a place asks for it (`badge`: only the sidebar's bot list), a chief (Bot.chief)
  * wears a gold star badge on its bottom-right edge (chat-core chiefBadge.ts), still while the head moves, ringed in the
  * surface behind it (BADGE below).
@@ -23,21 +25,23 @@
  * by its kind (`work`: reading, writing, browsing, running). It plays one-shot acts its bot is cued for (lib/botActs.ts:
  * sad, proud, love, nod, wave, appear) and reacts when clicked. A cat's ears, a robot's antenna, a flower's petals and
  * a star's points move on their own. All of it only on screen (data-seen), and none with Reduce motion.
+ *
+ * A working bot in a small place (compact) moves its whole body (botBusy.ts); with Reduce motion it stands leaning with three still dots beside it (botAvatar.css, data-busy).
  */
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react';
-import type { Bot, BotShape, Character } from '@appubot/protocol';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
+import type { Bot, BotAccessory, BotShape, Character } from '@appubot/protocol';
 import {
-  BOT_ACTS, BOT_BLINK_MS, BOT_CLICK_ACTS, BOT_GAZE, BOT_GLANCE_BEATS, BOT_IDLE, BOT_MIDDLE, BOT_MOMENTS, BOT_MOTION, CHIEF_BADGE, BotRig, botAvatarLook, botFace, botFaceDraw, botFaceGeo, botHandoff, botMood, botPose, botShown, botTicker,
-  characterKey, chiefBadgeSvg, motionSeed, type BotAct, type BotFaceSink, type BotFaceView, type BotFigure, type BotMood, type BotWork,
+  BOT_ACTS, BOT_BLINK_MS, BOT_CLICK_ACTS, BOT_GAZE, BOT_GLANCE_BEATS, BOT_IDLE, BOT_MOMENTS, BOT_MOTION, CHIEF_BADGE, BotRig, botAvatarLook, botBusy, botFace, botFaceDraw, botFaceGeo, botFilterDefs, botFinish, botHandoff, botMood, botPose, botShown, botTicker, busyMs, busyReach,
+  characterKey, chiefBadgeSvg, motionSeed, type BotAct, type BotBusy, type BotFaceSink, type BotFaceView, type BotFigure, type BotMood, type BotWork,
 } from '@appubot/chat-core';
 import { useStore } from '../../lib/store';
 import { isAway } from '../../lib/away';
 import { LATE_ACT_MS, useBotActs } from '../../lib/botActs';
 import { useCharacterPhoto } from '../../lib/characterPhotos';
+import { fitBusy, startBusy, stopBusy } from './botBusy';
 import { BOT_MOTION_CSS, BOT_MOTION_VARS, botVariety } from './botAvatarMotion';
 import { botSolidHtml, faceNodes } from './botSolid';
 import { cn } from './cn';
-import { StatusOrb } from './StatusOrb';
 
 // the motion's keyframes, once per document
 if (typeof document !== 'undefined' && !document.getElementById('ab-bot-motion')) {
@@ -45,6 +49,17 @@ if (typeof document !== 'undefined' && !document.getElementById('ab-bot-motion')
   el.id = 'ab-bot-motion';
   el.textContent = BOT_MOTION_CSS;
   document.head.append(el);
+}
+// the soft and fuzz finishes' filters, once per document
+if (typeof document !== 'undefined' && !document.getElementById('ab-bot-filters')) {
+  const el = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  el.id = 'ab-bot-filters';
+  el.setAttribute('aria-hidden', 'true');
+  el.setAttribute('width', '0');
+  el.setAttribute('height', '0');
+  el.style.position = 'absolute';
+  el.innerHTML = '<defs>' + botFilterDefs() + '</defs>';
+  (document.body ?? document.documentElement).append(el);
 }
 
 /* The face's frame loop, one for the window (chat-core botTicker), and each avatar's place in it. */
@@ -218,6 +233,7 @@ function useSeen(ref: RefObject<HTMLSpanElement | null>, on: boolean, tiny: bool
         const t = e.target as HTMLElement;
         if (e.isIntersecting) seen.add(t); else seen.delete(t);
         t.toggleAttribute('data-seen', e.isIntersecting);
+        fitBusy(t);
       }
     });
     if (tiny) small.add(el); else small.delete(el);
@@ -262,11 +278,11 @@ function react(el: HTMLElement): void {
 }
 
 /**
- * The mood an avatar shows for the one it's asked for (chat-core botShown): work ending shows `happy` for
+ * The mood an avatar shows for the one it's asked for (chat-core botShown; `dotless`: it never turns into the dots, so typing shows straight after thinking): work ending shows `happy` for
  * BOT_MOTION.happy ms (the cheer plays at its start, `cheering`), `cheerKey` cheers on demand, and growing back out of
  * the dots is flagged (`growing`) while the dot gives way to the body. Without `live` it shows the mood as asked.
  */
-function useShownMood(mood: BotMood, live: boolean, cheerKey?: number): { shown: BotMood; cheering: boolean; growing: boolean } {
+function useShownMood(mood: BotMood, live: boolean, cheerKey?: number, dotless = false): { shown: BotMood; cheering: boolean; growing: boolean } {
   const [state, setState] = useState(() => ({ shown: botShown(undefined, mood), cheers: 0, grows: 0 }));
   const asked = useRef(mood);
   const [cheering, setCheering] = useState(false);
@@ -275,11 +291,11 @@ function useShownMood(mood: BotMood, live: boolean, cheerKey?: number): { shown:
     if (asked.current === mood) return;
     asked.current = mood;
     setState((s) => {
-      const shown = live ? botShown(s.shown, mood) : botShown(undefined, mood);
+      const shown = live && !(dotless && mood === 'typing') ? botShown(s.shown, mood) : botShown(undefined, mood);
       if (shown === s.shown) return s;
       return { shown, cheers: s.cheers + (shown === 'happy' ? 1 : 0), grows: s.grows + (botHandoff(s.shown, shown) === 'grow' ? 1 : 0) };
     });
-  }, [mood, live]);
+  }, [mood, live, dotless]);
   useEffect(() => {
     if (!live || !cheerKey) return;
     setState((s) => ({ shown: 'happy', cheers: s.cheers + 1, grows: s.grows + (botHandoff(s.shown, 'happy') === 'grow' ? 1 : 0) }));
@@ -305,7 +321,7 @@ function useShownMood(mood: BotMood, live: boolean, cheerKey?: number): { shown:
  * The face of a drawn avatar: moving, its rig (chat-core BotRig, snapped to the mood it first shows) eases it to each
  * mood and the ticker draws it while it moves; still, it is drawn in the mood's pose at once.
  */
-function useFace(ref: RefObject<HTMLSpanElement | null>, html: string, look: ReturnType<typeof botAvatarLook>, mood: BotMood, compact: boolean, happy: boolean, moving: boolean, seed: number, work: BotWork | undefined): void {
+function useFace(ref: RefObject<HTMLSpanElement | null>, html: string, look: ReturnType<typeof botAvatarLook>, mood: BotMood, compact: boolean, happy: boolean, moving: boolean, seed: number, work: BotWork | undefined, busy: boolean): void {
   const sink = useRef<(BotFaceSink & { el: HTMLElement; nodes: NonNullable<ReturnType<typeof faceNodes>> }) | null>(null);
   const first = useRef({ mood, compact });
   first.current = { mood, compact };
@@ -334,10 +350,27 @@ function useFace(ref: RefObject<HTMLSpanElement | null>, html: string, look: Ret
     }
     sinks.set(s.el, s);
     s.rig.setWork(work);
+    s.rig.setBusy(busy);
     s.rig.setDoze(s.el.hasAttribute('data-doze'));
     s.rig.setMood(mood, compact, performance.now());
     faces.wake(s);
-  }, [html, mood, compact, moving, work]);
+  }, [html, mood, compact, moving, work, busy]);
+}
+
+/* Its whole body moves while it works (botBusy.ts), in step with its face where the two go together. */
+function useBusy(ref: RefObject<HTMLSpanElement | null>, html: string, busy: BotBusy | undefined, size: number, base: number, seed: number): void {
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    if (!busy) { stopBusy(el); return; }
+    const from = performance.now();
+    startBusy(el, busy, busyReach(size), base, () => {
+      const s = sinks.get(el)?.rig.s;
+      const since = performance.now() - (s?.since ?? from);
+      return busy === 'browse' || busy === 'read' || busy === 'write' ? since : since + seed * busyMs(busy);
+    });
+  }, [ref, html, busy, size, base, seed]);
+  useLayoutEffect(() => () => { if (ref.current) stopBusy(ref.current); }, [ref]);
 }
 
 /** the chief's badge, over everything and never moving with the head; its ring the surface behind the avatar (as the presence dot's) */
@@ -349,17 +382,19 @@ export type BotPresence = 'working' | 'needs-you' | null;
 /** A picture character (a photo the user cropped): drawn round, no face. */
 const photoOf = (f: BotFigure): string | undefined => (typeof f === 'object' && (f as Partial<Character>).photo ? (f as Character).id : undefined);
 
-export function BotAvatar({ bot, shape: shapeProp, figure: figureProp, color: colorProp, size = 32, presence, mood: moodProp, work, still, compact, cheer = true, cheerKey, happy, badge: badgeProp, glance, className }: {
-  bot?: (Pick<Bot, 'shape' | 'color' | 'characterId'> & { id?: string; chief?: boolean }) | null;
+export function BotAvatar({ bot, shape: shapeProp, figure: figureProp, color: colorProp, accessory: accessoryProp, size = 32, presence, mood: moodProp, work, still, compact, cheer = true, cheerKey, happy, badge: badgeProp, glance, className, children }: {
+  bot?: (Pick<Bot, 'shape' | 'color' | 'characterId'> & { id?: string; chief?: boolean; accessory?: Bot['accessory'] }) | null;
   shape?: BotShape;
   /** what to draw, over the bot's own: a shape or a character (the look pickers' previews) */
   figure?: BotFigure;
   color?: string;
+  /** what it wears, over the bot's own (null: nothing; the look pickers' previews) */
+  accessory?: BotAccessory | null;
   /** the app icon's happy eyes: both closed in a smile (AppuBot itself, not a bot) */
   happy?: boolean;
   /** px */
   size?: number;
-  /** the corner badge; also sets the mood unless mood is given */
+  /** the corner badge (only `needs-you` has one: a working bot moves); also sets the mood unless mood is given */
   presence?: BotPresence;
   /** what it is doing (chat-core BotMood; a live turn's: botWorkMood) */
   mood?: BotMood;
@@ -378,6 +413,8 @@ export function BotAvatar({ bot, shape: shapeProp, figure: figureProp, color: co
   /** at rest, look this way (x to the right, y down, each -1..1; the chat header's capsule toward its chevron); none without motion */
   glance?: readonly [number, number] | null;
   className?: string;
+  /** drawn over it, by the upper end corner of its face (the chat header's unread dot) */
+  children?: ReactNode;
 }) {
   const uid = useId();
   const ref = useRef<HTMLSpanElement>(null);
@@ -388,29 +425,39 @@ export function BotAvatar({ bot, shape: shapeProp, figure: figureProp, color: co
   const photo = useCharacterPhoto(photoId);
   // a picture not loaded yet (or gone) shows the round bot in its colour meanwhile
   const drawn: BotFigure = photoId ? 'circle' : figure;
-  const middle = photoId ? 50 : typeof drawn === 'string' ? BOT_MIDDLE[drawn] ?? 50 : 50;
-  const key = (typeof drawn === 'string' ? drawn : characterKey(drawn)) + ' ' + color + (happy ? ' happy' : '') + (photo ? ' ' + photo.length + photo.slice(-24) : '');
+  // a picture wears nothing
+  const accessory = photoId ? null : accessoryProp !== undefined ? accessoryProp : bot?.accessory || null;
+  const key = (typeof drawn === 'string' ? drawn : characterKey(drawn)) + ' ' + color + ' ' + (accessory ?? '') + (happy ? ' happy' : '') + (photo ? ' ' + photo.length + photo.slice(-24) : '');
   const clip = 'ab-bot-clip' + uid.replace(/[^\w-]/g, '');
-  const look = useMemo(() => botAvatarLook(drawn, color), [key]);
-  const html = useMemo(() => botSolidHtml({ look, middle, id: clip, pose: botPose('rest', happy), photo }), [look, middle, clip, happy, photo]);
-  const { shown, cheering, growing } = useShownMood(moodProp ?? botMood(presence), cheer && !still, cheerKey);
+  const look = useMemo(() => botAvatarLook(drawn, color, accessory), [key]);
+  const middle = photoId ? 50 : look.middle;
+  // the room its box leaves under its lowest point: what stands it on something (the chat header)
+  const under = Math.round(size * (50 + middle - (photoId ? 94 : look.base))) / 100;
+  const corner = { x: look.visor.x + look.visor.w, y: look.visor.y - 5 + 50 - middle };
+  const finish = botFinish(size);
+  const html = useMemo(() => botSolidHtml({ look, middle, id: clip, pose: botPose('rest', happy), photo, finish }), [look, middle, clip, happy, photo, finish]);
+  const { shown, cheering, growing } = useShownMood(moodProp ?? botMood(presence), cheer && !still, cheerKey, !!compact);
   const calmed = !!className?.split(/\s+/).includes('ab-bot-calm');
   const moving = !still && !photo && !calm?.matches && size >= 12;
   const working = shown === 'tool' ? work : undefined;
-  useFace(ref, html, look, shown, !!compact, !!happy, moving, motionSeed(uid), working);
+  const busy = compact && !still ? botBusy(shown, work) : undefined;
+  const busyMoves = busy && !calm?.matches && size >= 12 ? busy : undefined;
+  useFace(ref, html, look, shown, !!compact, !!happy, moving, motionSeed(uid), working, !!busyMoves);
   useLookAt(ref, moving && !calmed && shown === 'rest' && size >= 16);
-  useSeen(ref, moving, size < 16);
+  useSeen(ref, moving || !!busyMoves, size < 16);
+  useBusy(ref, html, busyMoves, size, photoId ? 94 : look.base, motionSeed(uid));
   useActs(ref, bot?.id, moving);
   useGlance(ref, glance, moving && shown === 'rest', html);
   const badge = !!badgeProp && !!bot?.chief && size >= CHIEF_BADGE.min;
   const dot = Math.max(7, Math.round(size * 0.24));
-  const style = { width: size, height: size, ...BOT_MOTION_VARS, ...botVariety(motionSeed(uid)), '--ab-cy': middle } as CSSProperties;
+  const style = { width: size, height: size, ...BOT_MOTION_VARS, ...botVariety(motionSeed(uid)), '--ab-cy': middle, '--ab-under': `${under}px` } as CSSProperties;
   return (
     <span
       ref={ref}
       className={cn('ab-bot relative inline-block shrink-0 select-none', className)}
       data-mood={shown}
-      data-work={working}
+      data-work={busy ? undefined : working}
+      data-busy={busy}
       data-still={still || undefined}
       data-compact={compact || undefined}
       data-cheer={cheering || undefined}
@@ -423,14 +470,15 @@ export function BotAvatar({ bot, shape: shapeProp, figure: figureProp, color: co
       {badge ? (
         <svg viewBox="0 0 100 100" overflow="visible" width={size} height={size} className="ab-bot-badge pointer-events-none absolute top-0 start-0" style={{ color: BADGE_RING }} aria-hidden dangerouslySetInnerHTML={{ __html: BADGE }} />
       ) : null}
-      {presence ? (
+      {busy ? <span aria-hidden className="ab-bot-busy"><i /><i /><i /></span> : null}
+      {presence && presence !== 'working' ? (
         <span
-          className={cn('absolute -end-px rounded-full', badge ? '-top-px' : '-bottom-px', 'ring-2 ring-[var(--ab-coat-solid,var(--ab-bg))]', presence === 'working' ? 'bg-[var(--ab-coat-solid,var(--ab-bg))]' : 'bg-attention', 'ab-dot')}
+          aria-hidden
+          className={cn('absolute -end-px rounded-full', badge ? '-top-px' : '-bottom-px', 'ring-2 ring-[var(--ab-coat-solid,var(--ab-bg))]', 'bg-attention ab-dot')}
           style={{ width: dot, height: dot }}
-        >
-          {presence === 'working' ? <StatusOrb state="working" size={dot} className="block" /> : null}
-        </span>
+        />
       ) : null}
+      {children ? <span className="absolute" style={{ left: `${corner.x}%`, top: `${corner.y}%` }}>{children}</span> : null}
     </span>
   );
 }

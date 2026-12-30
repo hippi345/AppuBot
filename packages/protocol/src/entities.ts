@@ -128,6 +128,8 @@ export const ProviderSchema = z.object({
   installing: z.boolean().optional(),
   /** what the agent's install needs that the computer doesn't have: Node.js, for an agent that only installs with npm */
   installNeeds: z.literal('node').optional(),
+  /** the account's plan doesn't have it (a cloud account on Free): shown as locked, and a tap shows the plans */
+  locked: z.literal(true).optional(),
   authStatus: ProviderAuthStatus.default('unknown'),
   /**
    * `kind`: `terminal` logins run in Terminal; `agent` ones the agent does by itself (usually in the browser), after
@@ -187,6 +189,17 @@ export const RegistryAgentSchema = z.object({
 });
 export type RegistryAgent = z.infer<typeof RegistryAgentSchema>;
 
+/**
+ * An agent in the ACP registry that can't be added on this computer, and why: `platform`, no build for this OS and
+ * chip (`platforms`: the ones it has); `alias`, another entry's old id (`aliasOf`: the entry it is).
+ */
+export const RegistryUnavailableAgentSchema = RegistryAgentSchema.pick({ id: true, name: true, version: true, description: true, website: true, repository: true, iconSvg: true }).extend({
+  reason: z.enum(['platform', 'alias']),
+  aliasOf: z.string().optional(),
+  platforms: z.array(z.string()).optional(),
+});
+export type RegistryUnavailableAgent = z.infer<typeof RegistryUnavailableAgentSchema>;
+
 export const SessionModeSchema = z.object({ id: z.string(), name: z.string(), description: z.string().optional() });
 export const SlashCommandSchema = z.object({ name: z.string(), description: z.string().default(''), hint: z.string().optional() });
 export type SessionMode = z.infer<typeof SessionModeSchema>;
@@ -196,7 +209,7 @@ export type SlashCommand = z.infer<typeof SlashCommandSchema>;
 /* ---------- bots ---------- */
 /** Body of a bot's blob avatar (a coloured shape with two eyes, see the desktop/mobile BotAvatar). */
 // apps from before 2026-11-18 know only the first eight and draw any other as the circle (chat-core `botAvatarLook`)
-export const BotShape = z.enum(['circle', 'squircle', 'square', 'pill', 'triangle', 'hex', 'cloud', 'drop', 'egg', 'ghost', 'flower', 'shield', 'octagon', 'heart', 'diamond', 'bell', 'mushroom', 'bear', 'cat', 'star', 'robot']);
+export const BotShape = z.enum(['circle', 'squircle', 'square', 'pill', 'triangle', 'hex', 'cloud', 'drop', 'egg', 'ghost', 'flower', 'shield', 'octagon', 'heart', 'diamond', 'bell', 'mushroom', 'bear', 'cat', 'star', 'robot', 'bunny', 'sprout', 'crown']);
 export type BotShape = z.infer<typeof BotShape>;
 /** the eight shapes every computer takes; one from before 2026-11-18 refuses any other (`SystemInfo.botShapes` says) */
 export const BOT_SHAPES_V1: readonly BotShape[] = ['circle', 'squircle', 'square', 'pill', 'triangle', 'hex', 'cloud', 'drop'];
@@ -205,6 +218,14 @@ export function botShapesOf(system: { botShapes?: readonly string[] } | null | u
   const listed = system?.botShapes;
   if (!listed) return BOT_SHAPES_V1;
   return BotShape.options.filter((s) => listed.includes(s));
+}
+/** Something a bot wears on its avatar (chat-core `botAvatarLook` draws each). */
+export const BotAccessory = z.enum(['cap', 'headphones', 'glasses', 'beret', 'bow', 'daisies']);
+export type BotAccessory = z.infer<typeof BotAccessory>;
+/** The accessories a computer takes, from what it says about itself (`SystemInfo.botAccessories`): none where it lists none (it would drop them). */
+export function botAccessoriesOf(system: { botAccessories?: readonly string[] } | null | undefined): readonly BotAccessory[] {
+  const listed = system?.botAccessories;
+  return listed ? BotAccessory.options.filter((a) => listed.includes(a)) : [];
 }
 /** Avatar palette for bots (blob colours). The orange is the app icon's, flat (desktop Logo.tsx `FLAT_ORANGE`). */
 export const BOT_COLORS = ['#FF4A5A', '#F28327', '#FFA826', '#16C47A', '#1FBFAE', '#2E8EFF', '#9A68FF', '#FF4FA8', '#A0764F', '#8E8E93'] as const;
@@ -243,6 +264,11 @@ export const BotSchema = z.object({
   emoji: z.string().default('🤖'),
   color: z.string().overwrite(currentBotColor).default(BOT_COLORS[1]),
   shape: BotShape.default('circle'),
+  /**
+   * What it wears on its avatar; absent: nothing. `''` in `bots.update` takes it off. Older computers and phones leave
+   * it out, and one this build doesn't know reads as nothing.
+   */
+  accessory: z.union([BotAccessory, z.literal('')]).optional().catch(undefined),
   job: z.string().default(''),            // one-line primary job
   /** its title on the team ("Team lead"), a small tag beside its name; absent: none. Older computers leave it out. */
   title: z.string().max(BOT_TITLE_MAX).optional().catch(undefined),
@@ -298,6 +324,12 @@ export const BotSchema = z.object({
    * runs on the team's shared logins.
    */
   memberId: z.string().optional(),
+  /**
+   * The computer that stays (`WorkDevice`, one of its person's) this bot starts on when nothing else says where the work
+   * is. Absent: a new computer when it needs one. The bot isn't tied to it, and it allows the bot nothing. `''` in
+   * `bots.update` takes it off. Only a cloud whose hello names `BOT_COMPUTER_FEATURE` has it.
+   */
+  computerId: z.string().max(128).optional(),
   /**
    * A team's AppuBot Cloud computer: its owner (`memberId`, or with none the computer's own account) lets every member
    * of the team chat with it and read its chats (Shared). It still runs on its owner's logins, keys, Vault and apps;
@@ -825,6 +857,8 @@ export const PermissionRequestSchema = z.object({
    * show the option as an ordinary allow.
    */
   purchase: z.boolean().optional(),
+  /** the name of the person's device it would be done on, when it isn't the bot's own computer; `title` ends with it too, for clients from before */
+  device: z.string().optional(),
 });
 export type PermissionRequest = z.infer<typeof PermissionRequestSchema>;
 
@@ -868,6 +902,12 @@ export type ConnectStatus = z.infer<typeof ConnectStatusSchema>;
 export type NetRoute = z.infer<typeof NetRoute>;
 
 export const DevicePlatform = z.enum(['ios', 'android', 'desktop', 'web', 'cli', 'unknown']);
+/** The browser a sign-in is in, as its page tells it: "Safari", 27.2, on an iPhone. */
+export const DeviceBrowserSchema = z.object({ name: z.string().max(40), version: z.string().max(20).optional(), os: z.string().max(20).optional() });
+export type DeviceBrowser = z.infer<typeof DeviceBrowserSchema>;
+/** Roughly where a device connected from: its city, and the country as its two letters. */
+export const DevicePlaceSchema = z.object({ city: z.string().max(80).optional(), country: z.string().max(2).optional() });
+export type DevicePlace = z.infer<typeof DevicePlaceSchema>;
 export const DeviceSchema = z.object({
   id: Id, name: z.string(), platform: DevicePlatform, role: z.enum(['owner', 'full', 'limited']).default('full'),
   pairedAt: Timestamp, lastSeenAt: Timestamp.optional(), lastIp: z.string().optional(), tailscaleUser: z.string().optional(), online: z.boolean().default(false),
@@ -879,6 +919,12 @@ export const DeviceSchema = z.object({
   pushOn: z.boolean().optional(),
   /** this computer's switch for its notifications is off (Settings › Devices) */
   pushOff: z.boolean().optional(),
+  /** in a browser: which one (absent from an app, and from a page that didn't say) */
+  browser: DeviceBrowserSchema.optional().catch(undefined),
+  /** where it last connected from; told only to the person whose device it is */
+  place: DevicePlaceSchema.optional().catch(undefined),
+  /** whether it is the asking person's own (absent from a computer, whose devices are all its owner's) */
+  mine: z.boolean().optional(),
 });
 export type Device = z.infer<typeof DeviceSchema>;
 
@@ -1369,11 +1415,6 @@ export type ThemeTones = z.infer<typeof ThemeTonesSchema>;
 export const CustomThemeSchema = z.object({ id: z.string().min(1).max(48), name: z.string().min(1).max(32), light: ThemeTonesSchema, dark: ThemeTonesSchema });
 export type CustomTheme = z.infer<typeof CustomThemeSchema>;
 
-/** The app icons to pick from (Settings › Appearance › App icon): the default and the ones drawn for it. */
-export const APP_ICONS = ['default', 'dark', 'christmas', 'newYear'] as const;
-export const AppIconSchema = z.enum(APP_ICONS);
-export type AppIcon = z.infer<typeof AppIconSchema>;
-
 /** `settings.globalInstructions` at most: Telegram-sized, not a novel, so every bot's file stays readable for the agent. */
 export const GLOBAL_INSTRUCTIONS_MAX = 8000;
 
@@ -1403,8 +1444,6 @@ export const SettingsSchema = z.object({
    */
   palette: z.string().max(48).optional(),
   customThemes: z.array(CustomThemeSchema).max(CUSTOM_THEMES_MAX).optional(),
-  /** This computer's app icon (the Dock's, the window's and the taskbar's); absent or one this version doesn't know: the default. */
-  appIcon: AppIconSchema.optional().catch(undefined),
   defaultProviderId: Id.default('claude-code'),
   /** the model new bots on the default agent start with; empty: the agent's own default */
   defaultModelId: z.string().default(''),
@@ -1480,13 +1519,19 @@ export const SettingsSchema = z.object({
   /** the language every bot writes to the user in (a language tag, Settings › Global); absent or empty: the device's */
   replyLanguage: z.string().max(35).optional(),
   /**
+   * The person's time zone (an IANA name), for an account in AppuBot Cloud with no computer of its own: the bots'
+   * sense of the time and the routines made without a zone use it. Absent: the zone the account was last read from.
+   * A computer runs on its own clock (`SystemInfo.timeZone`) and leaves it unused.
+   */
+  timeZone: z.string().max(64).optional(),
+  /**
    * Speech on this computer (voice mode, dictation, Telegram voice notes): which speech-to-text model hears you
    * (`sttModel`, see `VOICE_MODELS`), the language it should expect (`auto`: the model finds it; it applies only to
    * models that take one, `VoiceModelInfo.languages`), which model reads replies aloud (`ttsModel`) and in which of
    * its voices (`voice`, one of `VoiceModelInfo.voices`), and whether a Telegram voice message is answered with a
    * voice note too (`telegramVoiceReplies`; the text always goes). Absent `ttsModel`: Supertonic, from before.
    * `live` (absent: on): voice mode talks in real time through the Codex CLI's own sign-in where it can (`liveCall.*`), else on this
-   * computer as above; `liveVoice` is the voice it speaks in (one of `LiveCallStatus.voices`; unsent: Codex's own).
+   * computer as above; `liveVoice` is the voice it speaks in (one of `LiveCallStatus.voices`, else Codex's own).
    * `callWith` (absent: from `live`, `callWithOf`) picks between the two in Settings › Voice; `live` is written with it
    * (off for `device`), so a computer from before reads the same choice where it can.
    * `hearWith` / `readWith` (absent: `device`): a speech service hears you or reads replies instead, with the person's
@@ -1569,6 +1614,25 @@ export const StorageSummarySchema = z.object({
   freedBytes: z.number().optional(),
 });
 export type StorageSummary = z.infer<typeof StorageSummarySchema>;
+export const StoragePartId = StorageItemSchema.shape.id;
+export type StoragePartId = z.infer<typeof StoragePartId>;
+/** One thing a part of Storage holds, to pick and delete there (`storage.list`). */
+export const StorageEntrySchema = z.object({
+  /** files: the file's id; voice: the model's; agents and logs: its name in the part's folder */
+  id: z.string(),
+  name: z.string(),
+  bytes: z.number(),
+  /** when it was made (files) or last written */
+  at: z.number().optional(),
+  /** files: the chat it is in, its bot and the chat's title */
+  threadId: z.string().optional(),
+  botId: z.string().optional(),
+  chat: z.string().optional(),
+  /** voice: a model voice hears or reads with now; agents: one a bot runs on (`bots`, their names) */
+  inUse: z.boolean().optional(),
+  bots: z.array(z.string()).optional(),
+});
+export type StorageEntry = z.infer<typeof StorageEntrySchema>;
 
 /**
  * Whether this Mac is being kept on for the bots (PowerService on the Mac). `lidClosed`: off; on (sleep is switched
@@ -1646,6 +1710,11 @@ export const VoiceStatusSchema = z.object({
    */
   speaks: z.boolean().optional(),
   models: z.array(VoiceModelStatusSchema),
+  /**
+   * The voice picked couldn't read the last reading (Caramel-2 failed, or is too slow on this Mac for a live
+   * conversation): `id` read it instead, and `reason` says why in a few words. Absent while the picked voice reads.
+   */
+  standIn: z.object({ id: VoiceModelId, reason: z.string() }).optional(),
   /** a transcription or a reading is running now */
   busy: z.object({ stt: z.boolean(), tts: z.boolean() }),
 });
@@ -1657,7 +1726,7 @@ export type VoiceStatus = z.infer<typeof VoiceStatusSchema>;
  * voice; what you say goes to the bot as a message, and the bot's reply is spoken by that voice. Needs Codex
  * `LIVE_CALL_MIN_CODEX` or newer.
  */
-export const LIVE_CALL_MIN_CODEX = '0.142.0';
+export const LIVE_CALL_MIN_CODEX = '0.154.0';
 /** The longest WebRTC offer or answer a live call passes along. */
 export const LIVE_CALL_SDP_MAX = 64 * 1024;
 export const LiveCallStatusSchema = z.object({
@@ -1667,7 +1736,7 @@ export const LiveCallStatusSchema = z.object({
   reason: z.string().optional(),
   /** the Codex CLI's version, when one was found */
   codexVersion: z.string().optional(),
-  /** the voices it can speak in */
+  /** the voices it can be given (none: it speaks in Codex's own, and there is nothing to pick) */
   voices: z.array(z.string()).default([]),
 });
 export type LiveCallStatus = z.infer<typeof LiveCallStatusSchema>;
@@ -1823,6 +1892,8 @@ export const SystemInfoSchema = z.object({
   rosterFolders: z.boolean().optional(),
   /** the bot shapes it takes (absent from computers that predate it: only `BOT_SHAPES_V1`) */
   botShapes: z.array(z.string()).optional(),
+  /** the accessories this computer's bots can wear (`BotAccessory`); absent: none (an older computer) */
+  botAccessories: z.array(z.string()).optional(),
   /** it keeps a bot's backup models (`Bot.backups`): absent from computers that predate them, where the apps don't offer them */
   backupModels: z.boolean().optional(),
   /** it holds a message whose model hit its usage limit (`Thread.held`, `chat.hold`, `Bot.backupAsk`): absent from computers that predate it */

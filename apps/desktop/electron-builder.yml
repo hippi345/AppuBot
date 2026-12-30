@@ -60,6 +60,9 @@ asarUnpack:
   # host, which runs as an Electron-as-Node child from out/main/voiceHost.js, read from a real file too
   - "**/node_modules/sherpa-onnx-*/**"
   - "out/main/voiceHost.js"
+  # opusscript, which the voice host requires for Caramel-2's mastering: a child run from app.asar.unpacked finds
+  # packages only in app.asar.unpacked/node_modules, never inside app.asar
+  - "**/node_modules/opusscript/**"
   # memory search: its worker thread and the onnxruntime-web wasm file it reads (core/services/memoryEmbedder.ts)
   - "out/main/memoryWorker.js"
   - "out/main/ort-wasm-simd-threaded.wasm"
@@ -74,16 +77,20 @@ mac:
     # Liquid Glass behind the window's frame on macOS 26 (electron/windowGlass.ts), a Node-API module main loads
     - from: ../../native/appubot-helper/.build/release/libappubot-glass.dylib
       to: bin/appubot-glass.node
+    # the Caramel-2 voice (native/caramel/build.sh): its module and the Metal kernels it loads from beside it. Built on
+    # Apple silicon only, so an Intel build's folder is empty
+    - from: ../../native/caramel/.build/out
+      to: caramel
+      filter: ['caramel.node', 'mlx.metallib']
     # the icon, already compiled (see `icon` below)
     - from: resources/compiled-icon/Assets.car
       to: Assets.car
     # Chromium's licenses: Windows and Linux installs get them from electron-builder, the Mac app doesn't
     - from: node_modules/.cache/appubot-notices/LICENSES.chromium.html
       to: LICENSES.chromium.html
-    # the Dock icons picked in Settings › Appearance (electron/appIcon.ts)
-    - from: resources/app-icons
-      to: app-icons
-      filter: ['*-mac.png']
+    # the Dock icon in dark mode on macOS before 26, which shows the bundle's light icon only (electron/appIcon.ts)
+    - from: resources/dock-icon-dark.png
+      to: dock-icon-dark.png
   # beside the app's own executable, so macOS takes it for AppuBot: it reads and asks for the notification permission
   # (Electron can't); its embedded Info.plist signs it as ai.appubot.desktop. extraFiles land in Contents/.
   extraFiles:
@@ -147,10 +154,6 @@ win:
   extraResources:
     - from: resources/icon.png
       to: icon.png
-    # the window icons picked in Settings › Appearance (electron/appIcon.ts)
-    - from: resources/app-icons
-      to: app-icons
-      filter: ['*.ico']
 nsis:
   # no spaces (latest.yml has to name the file exactly as GitHub stores it), no version (see mac.artifactName), and the
   # arch: x64 and Arm are separate builds listed in one latest.yml, where the updater takes the .exe named after the
@@ -187,10 +190,6 @@ linux:
   extraResources:
     - from: resources/icon.png
       to: icon.png
-    # the window icons picked in Settings › Appearance (electron/appIcon.ts)
-    - from: resources/app-icons
-      to: app-icons
-      filter: ['*.png', '!*-mac.png']
 appImage:
   # like the other downloads: the arch (electron-builder spells x64 "x86_64" for an AppImage), no version
   artifactName: AppuBot-${arch}.${ext}

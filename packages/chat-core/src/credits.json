@@ -168,6 +168,33 @@
     ]
   },
   {
+    "kind": "code",
+    "name": "Caramel-2",
+    "by": "Cloudy",
+    "url": "https://cloudy.so",
+    "used": "The Caramel-2 voice Settings › Voice offers on Apple-silicon Macs: its inference code (caramel.py, https://github.com/naklecha/caramel-2) ported to C++ on MLX in native/caramel, and its tokenizer, take scoring and mastering ported to TypeScript. Caramel-2 is distilled from VoxCPM2 by OpenBMB (Apache 2.0).",
+    "files": [
+      "native/caramel/src/",
+      "apps/desktop/src/main/core/services/caramel/"
+    ],
+    "license": "Apache-2.0",
+    "licenseFile": "Caramel-2-NOTICE.txt"
+  },
+  {
+    "kind": "code",
+    "name": "MLX",
+    "by": "Apple",
+    "url": "https://github.com/ml-explore/mlx",
+    "used": "Runs the Caramel-2 voice on an Apple-silicon Mac's GPU: built from source into native/caramel's module with its Metal kernels (mlx.metallib), with metal-cpp (Apple, Apache 2.0), fmt (Victor Zverovich, MIT) and nlohmann/json (Niels Lohmann, MIT).",
+    "files": [
+      "native/caramel/CMakeLists.txt"
+    ],
+    "license": "MIT",
+    "holders": [
+      "2023 Apple Inc."
+    ]
+  },
+  {
     "kind": "asset",
     "name": "Geist",
     "by": "Vercel",
@@ -186,7 +213,7 @@
     "name": "Simple Icons",
     "by": "Simple Icons contributors",
     "url": "https://github.com/simple-icons/simple-icons",
-    "used": "Some agent logos. CC0 1.0: no attribution needed; the logos are their owners' trademarks."
+    "used": "Some agent and model provider logos (Neon among them). CC0 1.0: no attribution needed; the logos are their owners' trademarks."
   },
   {
     "kind": "asset",
@@ -211,17 +238,17 @@
   },
   {
     "kind": "asset",
-    "name": "Hugeicons",
-    "by": "Hugeicons",
-    "url": "https://hugeicons.com",
-    "used": "The icons across both apps (its free set)."
+    "name": "Lucide",
+    "by": "Lucide Icons and Contributors",
+    "url": "https://lucide.dev",
+    "used": "The apps' icons."
   },
   {
     "kind": "asset",
     "name": "LobeHub Icons",
     "by": "LobeHub",
     "url": "https://github.com/lobehub/lobe-icons",
-    "used": "The Gemini, Kimi, DeepSeek, NVIDIA and OpenRouter marks (their SVG paths, in packages/chat-core/src/providers.ts).",
+    "used": "The Gemini, Kimi, DeepSeek, NVIDIA, OpenRouter, Anthropic, xAI, Baseten, Vercel, Fireworks, Amazon Bedrock, Meta, DeepInfra, Z.ai, Ollama, Morph, LM Studio, Cloudflare and Together AI marks (their SVG paths, in packages/chat-core/src/providers.ts).",
     "license": "MIT",
     "holders": [
       "2023 LobeHub"

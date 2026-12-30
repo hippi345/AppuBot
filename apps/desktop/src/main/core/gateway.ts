@@ -43,7 +43,7 @@ import { headless, publicDoor, relayReached } from './mode';
 import type { AgentContext, Role } from './auth';
 import { ACTIVITY_METHODS } from './services/updateRestart';
 import { buildHandlers, buildSnapshot, checkHiddenTurn, checkRole, checkWorking, type CallCtx, type Handlers } from './handlers';
-import { checkAgentCall, checkMemberCall, checked, filterResult, filterSnapshot, hasTeam, personFor, seesEvent, seesThread, type Caller } from './memberAccess';
+import { callerOfDevice, checkAgentCall, checkMemberCall, checked, filterResult, filterSnapshot, eventFor, hasTeam, mayFetch, personFor, seesEvent, seesThread, type Caller } from './memberAccess';
 import type { BusEvent } from './events';
 import { errMsg, RpcError } from './util';
 import { getLocale, isRtl } from '@appubot/chat-core';
@@ -53,6 +53,7 @@ import { isLoopback, isTailscaleIp, normalizeIp } from './services/tailscale';
 import { FRAME_TIERS, addRtt, newLink, nextTier, type LinkState } from './liveFrames';
 import { controlKey, liveModeFor, type Watcher } from './services/liveView';
 import { STREAM_TAG_HEADER } from './services/connect';
+import { IMESSAGE_HOOK_PATH } from './services/messengers';
 import { PAGE_HEADERS, pageDocument, pagePolicy } from './pageDocument';
 import { UploadError, readUploadForm, type UploadedForm } from './uploadForm';
 import { outsideRoutes } from './outsideRoutes';
@@ -169,7 +170,7 @@ export function plainLan(peer: { route?: NetRoute; secure?: boolean }): boolean 
 
 /**
  * A peer of an AppuBot Cloud computer's public port that didn't come through the channel: it may reach /api/health,
- * SECURE_PATH and Telegram's webhook (`TELEGRAM_PATH`) only, like `plainLan`.
+ * SECURE_PATH, Telegram's webhook (`TELEGRAM_PATH`) and iMessage's doorbell (`IMESSAGE_HOOK_PATH`) only, like `plainLan`.
  */
 export function plainCloud(peer: { route?: NetRoute; secure?: boolean }): boolean {
   return peer.route === 'cloud' && !peer.secure;
@@ -177,6 +178,8 @@ export function plainCloud(peer: { route?: NetRoute; secure?: boolean }): boolea
 
 /** Where Telegram delivers a cloud computer's updates: `/telegram/<channel id>` (checked by its secret token). */
 export const TELEGRAM_PATH = '/telegram/';
+/** the most a doorbell delivery may carry (one message event; files come by id) */
+const IMESSAGE_HOOK_BODY_MAX = 512 * 1024;
 
 /**
  * The role a signed-in connection gets. A device paired as `owner` (only an AppuBot Cloud computer pairs one, through
@@ -202,7 +205,7 @@ export function watchMayCall(method: string, params: unknown): boolean {
 }
 
 function cloudOpenPath(path: string): boolean {
-  return path === '/api/health' || path.startsWith(TELEGRAM_PATH);
+  return path === '/api/health' || path.startsWith(TELEGRAM_PATH) || path.startsWith(IMESSAGE_HOOK_PATH);
 }
 
 /**
@@ -468,6 +471,12 @@ export class Gateway {
         c.set('authed', true);
         return this.ctx.s.channels.webhook(c.req.param('id'), c);
       });
+      // iMessage's doorbell: Photon's webhook (signed with the account's secret) wakes the computer, the stream brings the message
+      app.post(`${IMESSAGE_HOOK_PATH}:id`, bodyLimit({ maxSize: IMESSAGE_HOOK_BODY_MAX, onError: (c) => c.json({ error: 'Too large' }, 413) }), async (c) => {
+        c.set('authed', true);
+        const status = this.ctx.s.messengers.doorbell(c.req.param('id'), { id: c.req.header('webhook-id'), timestamp: c.req.header('webhook-timestamp'), signature: c.req.header('webhook-signature') }, await c.req.text());
+        return c.body(null, status as 204 | 400 | 404 | 410);
+      });
     }
 
     // the browser back from Composio's sign-in (OAuth with PKCE; the state ties it to the sign-in AppuBot started)
@@ -525,7 +534,7 @@ export class Gateway {
       if (threadId && !this.ctx.s.threads.get(threadId)) { void drop(); return c.json({ error: 'Unknown thread' }, 404); }
       if (threadId && a.kind === 'device' && !seesThread(this.ctx, threadId, this.callerOf(a))) { void drop(); return c.json({ error: 'Unknown thread' }, 404); }
       try {
-        return c.json(files.adopt(filePath, form.file.name || 'upload', form.file.type, threadId));
+        return c.json(files.adopt(filePath, form.file.name || 'upload', form.file.type, threadId, a.kind === 'device' ? personFor(this.callerOf(a)) : undefined));
       } catch (e) {
         void drop();
         return c.json({ error: errMsg(e) }, 500);
@@ -585,8 +594,8 @@ export class Gateway {
       c.set('authed', true);
       const rec = this.ctx.s.files.getRecord(c.req.param('id'));
       if (!rec || !existsSync(rec.storedPath)) return c.json({ error: 'Not found' }, 404);
-      // a team member's device: files of the chats it may read
-      if (a.kind === 'device' && rec.threadId && !seesThread(this.ctx, rec.threadId, this.callerOf(a))) return c.json({ error: 'Not found' }, 404);
+      // a team member's device: files of the chats it may read, and the downloads made for its person
+      if (a.kind === 'device' && !mayFetch(this.ctx, rec, this.callerOf(a))) return c.json({ error: 'Not found' }, 404);
       const size = statSync(rec.storedPath).size;
       const ascii = rec.name.replace(/[^\x20-\x7e]/g, '_').replace(/["\\]/g, '_');
       const disp = c.req.query('download') ? 'attachment' : 'inline';
@@ -673,7 +682,7 @@ export class Gateway {
       } catch {
         return c.json({ error: 'That request can’t be read. AppuBot on the other computer may need an update.', code: 'invalid_params' }, 400);
       }
-      try { return c.json(await this.ctx.s.desktopControl.handle(link, req)); } catch (e) { return linkError(c, e); }
+      try { return c.json(await this.ctx.s.desktopControl.handle(link, req, c.req.raw.signal)); } catch (e) { return linkError(c, e); }
     });
 
     app.notFound((c) => c.json({ error: 'Not found' }, 404));
@@ -1106,6 +1115,9 @@ export class Gateway {
         this.deliver(c, lean, e);
         continue;
       }
+      // one person's part of it, on a computer several people use
+      const own = c.isPairedDevice ? eventFor(this.ctx, e.event, e.payload, this.callerOfConn(c)) : e.payload;
+      if (own !== e.payload) { this.deliver(c, JSON.stringify({ type: 'event', event: e.event, payload: own, seq: e.seq }), e); continue; }
       raw ??= JSON.stringify({ type: 'event', event: e.event, payload: e.payload, seq: e.seq });
       this.deliver(c, raw, e);
     }
@@ -1115,6 +1127,8 @@ export class Gateway {
   private shows(conn: Conn, e: Pick<BusEvent, 'event' | 'payload'>): boolean {
     if (conn.watch && !WATCH_EVENTS.includes(e.event)) return false;
     if (conn.isPairedDevice) {
+      // the account's cloud brain is this Mac's window's own: a phone talks to the brain itself
+      if (e.event.startsWith('brain.')) return false;
       const caller = this.callerOfConn(conn);
       if (checked(caller) && !seesEvent(this.ctx, e.event, e.payload, caller)) return false;
     }
@@ -1149,12 +1163,12 @@ export class Gateway {
 
   /** who a paired device is, for what a team member reaches (memberAccess.ts): only on a team's computer */
   private callerOf(a: { role: string; device: { memberId?: string } }): Caller {
-    if (a.device.memberId && this.publicDoor) return { role: a.role, member: a.device.memberId };
-    return { role: a.role, ...(this.publicDoor && hasTeam(this.ctx) ? { account: true } : {}) };
+    return callerOfDevice(this.ctx, { role: a.role, memberId: a.device.memberId });
   }
 
   /** An event's payload as `conn` gets it: a paired device's threads come without their slash commands. */
-  private forConn(conn: Conn, event: string, payload: unknown): unknown {
+  private forConn(conn: Conn, event: string, given: unknown): unknown {
+    const payload = conn.isPairedDevice ? eventFor(this.ctx, event, given, this.callerOfConn(conn)) : given;
     return conn.isPairedDevice && event === 'thread.updated' ? leanThread(payload as Thread) : payload;
   }
 

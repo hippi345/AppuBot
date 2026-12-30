@@ -12,25 +12,26 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { create } from 'zustand';
 import {
-  DIALOG_FEATURES, WHATS_NEW_OPEN_DELAY_MS, notesFor, releaseDate, releaseHeadline, releaseNeighbours, releasesNewestFirst, whatsNewOpensNow, whatsNewToShow,
+  DIALOG_FEATURES, WHATS_NEW_OPEN_DELAY_MS, compareVersions, notesFor, releaseDate, releaseHeadline, releaseNeighbours, releasesNewestFirst, whatsNewOpensNow, whatsNewToShow,
   type ReleaseIcon, type ReleaseNotes, type ReleaseStat,
 } from '@appubot/chat-core';
 import { siteUrl } from '@appubot/protocol';
 import {
-  AppsAdd, ArrowRight, ArrowUpRight, AudioLines, BarChart3, Bell, Bot, CalendarClock, ChevronLeft, ChevronRight, CircleCheck, Clock, Cloud, CreditCard,
+  AppsAdd, ArrowRight, ArrowUpRight, AudioLines, BarChart3, Bell, Bot, CalendarClock, ChevronDown, ChevronLeft, ChevronRight, CircleCheck, Clock, Cloud, CreditCard,
   Eraser, FileText, FolderOpen, Globe, House, ImageIcon, KeyRound, Laptop, MessageCircle, Search, Settings, ShieldCheck, Smartphone, Sparkles,
-  Terminal, Users, Wrench, X, Zap, type IconComponent,
+  Terminal, Users, VolumeHigh, VolumeOff, Wrench, X, Zap, type IconComponent,
 } from '../../components/ui/icons';
 import { Button, Dialog, Icon, Logo, cn, useDialogOpen, contextMenu } from '../../components/ui';
 import { macSystemOf, useStore } from '../../lib/store';
 import { native } from '../../lib/native';
 import { useIsDark } from '../../lib/theme';
 import { EASE_OUT } from '../../lib/motion';
-import { SettingsCard, SettingsEmptyState } from '../settings/sections/shared';
+import { SettingsCard, SettingsEmptyState, SettingsGroup } from '../settings/sections/shared';
 import { useApprovalsOnScreen } from '../chat/approvalsOnScreen';
 import { HEADER_GROUND, HEADER_H, HEADER_INK, HEADER_W, drawFallbackHeader, headerPicture } from './headerArt';
 import { RELEASES } from './releases';
 import { tn, useT } from '../../lib/i18n';
+import rebrandFilm from './media/rebrand.mp4';
 
 const SEEN_KEY = 'appubot.whatsNewSeen';
 export const ALL_RELEASES_URL = siteUrl('/releases');
@@ -156,15 +157,15 @@ export function WhatsNewCard() {
               type="button"
               onClick={() => useWhatsNew.setState({ view: card.version })}
               aria-label={t('whatsNew.cardAria', { title: lead.title })}
-              className="no-drag flex w-full flex-col rounded-[14px] bg-[color-mix(in_srgb,var(--ab-fg)_3.5%,transparent)] px-3 pt-2.5 pb-3 pe-9 text-start shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--ab-fg)_7%,transparent)] hover:bg-[color-mix(in_srgb,var(--ab-fg)_6%,transparent)] focus-visible:outline-none focus-visible:shadow-[0_0_0_2px_var(--ab-bg),0_0_0_4px_var(--ab-ring)]"
+              className="no-drag flex w-full flex-col rounded-[14px] bg-[color-mix(in_srgb,var(--ab-fg)_3.5%,transparent)] px-3 pt-2.5 pb-3 pe-9 text-start shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--ab-fg)_7%,transparent)] hover:bg-[color-mix(in_srgb,var(--ab-fg)_6%,transparent)] focus-visible:outline-none"
             >
-              <span className="flex items-center gap-1.5 text-note leading-[18px] font-semibold text-[color-mix(in_srgb,var(--ab-fg)_46%,transparent)]">
+              <span className="flex items-center gap-1.5 text-note font-medium text-[color-mix(in_srgb,var(--ab-fg)_46%,transparent)]">
                 <Logo size={14} />
                 {t('whatsNew.newIn')}
               </span>
-              <span className="mt-1 text-ui leading-[18px] font-semibold tracking-ui text-fg">{lead.title}</span>
-              <span className="mt-0.5 line-clamp-2 text-[12.5px] leading-[17px] text-[color-mix(in_srgb,var(--ab-fg)_52%,transparent)]">{lead.summary ?? lead.description}</span>
-              <span className="mt-2 flex items-center gap-1 text-[12.5px] leading-[17px] font-medium text-fg">
+              <span className="mt-1 text-ui font-medium tracking-ui text-fg">{lead.title}</span>
+              <span className="mt-0.5 line-clamp-2 text-ui text-[color-mix(in_srgb,var(--ab-fg)_52%,transparent)]">{lead.summary ?? lead.description}</span>
+              <span className="mt-2 flex items-center gap-1 text-ui font-medium text-fg">
                 {t('whatsNew.see')}
                 <Icon icon={ArrowRight} size={13} className="text-fg-2 transition-transform duration-200 group-hover:translate-x-0.5 group-hover:text-fg" />
               </span>
@@ -183,6 +184,44 @@ const ICONS: Record<ReleaseIcon, IconComponent> = {
   file: FileText, folder: FolderOpen, image: ImageIcon, terminal: Terminal, bolt: Zap, wrench: Wrench, sparkles: Sparkles, check: CircleCheck,
   eraser: Eraser, chart: BarChart3, routine: CalendarClock,
 };
+
+/**
+ * A release's film, shown in the update dialog's header in place of its picture: it starts muted and loops, and the
+ * button in its corner (or a click on the film) turns the sound on. Keyed by version, like the header pictures, and
+ * shown only once that version is installed: notes are written ahead of their release, and an app before it shows
+ * that release's stand-in (dev builds and the mocks show it).
+ */
+const FILMS: Readonly<Record<string, string>> = { '2026.1218.2': rebrandFilm };
+export const releaseFilm = (version: string): string | undefined => {
+  const film = FILMS[version];
+  return film && (PREVIEW || import.meta.env.DEV || compareVersions(installed(), version) >= 0) ? film : undefined;
+};
+
+function ReleaseFilm({ src }: { src: string }) {
+  const t = useT();
+  const video = useRef<HTMLVideoElement>(null);
+  const [muted, setMuted] = useState(true);
+  const toggle = () => {
+    const v = video.current;
+    if (!v) return;
+    v.muted = !muted;
+    setMuted(!muted);
+    if (v.paused) void v.play().catch(() => {});
+  };
+  return (
+    <div className="relative isolate overflow-hidden rounded-[10px] bg-black shadow-[inset_0_0_0_1px_var(--ab-hairline)]" style={{ aspectRatio: '16 / 9' }}>
+      <video ref={video} src={src} autoPlay muted loop playsInline preload="auto" onClick={toggle} className="absolute inset-0 -z-10 size-full cursor-pointer object-cover" />
+      <button
+        type="button"
+        aria-label={muted ? t('whatsNew.soundOn') : t('whatsNew.soundOff')}
+        onClick={toggle}
+        className="absolute end-2.5 bottom-2.5 flex size-control items-center justify-center rounded-full bg-black/55 text-white backdrop-blur-md hover:bg-black/75"
+      >
+        <Icon icon={muted ? VolumeOff : VolumeHigh} size={16} />
+      </button>
+    </div>
+  );
+}
 
 /** The release's header picture, or the drawn stand-in with its version; a stats card over either when it has stats. */
 export function ReleaseArt({ notes, className }: { notes: ReleaseNotes; className?: string }) {
@@ -208,7 +247,7 @@ export function ReleaseArt({ notes, className }: { notes: ReleaseNotes; classNam
       ) : !picture ? (
         <div className="absolute inset-x-0 top-[34%] flex -translate-y-1/2 flex-col items-center gap-2.5">
           <Logo size={30} />
-          <span className="text-[30px] leading-none font-semibold tracking-[-0.02em] tabular-nums" style={{ color: dark ? HEADER_INK.dark : HEADER_INK.light }}>{notes.version}</span>
+          <span className="text-display leading-none font-semibold tracking-[-0.02em] tabular-nums" style={{ color: dark ? HEADER_INK.dark : HEADER_INK.light }}>{notes.version}</span>
         </div>
       ) : null}
     </div>
@@ -218,7 +257,7 @@ export function ReleaseArt({ notes, className }: { notes: ReleaseNotes; classNam
 function Stat({ stat, divider }: { stat: ReleaseStat; divider: boolean }) {
   const bar = (b: ReleaseStat['before'], after: boolean) => (
     <div className="flex flex-col gap-1">
-      <div className="flex items-baseline justify-between gap-2 text-note leading-4">
+      <div className="flex items-baseline justify-between gap-2 text-note">
         <span className="text-muted">{b.label}</span>
         <span className="truncate font-medium text-fg tabular-nums">{b.value}</span>
       </div>
@@ -229,8 +268,8 @@ function Stat({ stat, divider }: { stat: ReleaseStat; divider: boolean }) {
   );
   return (
     <div className={cn('flex min-w-0 flex-1 flex-col px-5', divider && 'shadow-[inset_.5px_0_0_var(--ab-hairline)]')}>
-      <span className="text-[36px] leading-none font-semibold tracking-[-0.03em] text-fg tabular-nums">{stat.value}</span>
-      <span className="mt-1.5 truncate text-copy leading-5 text-fg-2">{stat.label}</span>
+      <span className="text-display leading-none font-semibold tracking-[-0.03em] text-fg tabular-nums">{stat.value}</span>
+      <span className="mt-1.5 truncate text-copy text-fg-2">{stat.label}</span>
       <div className="mt-2.5 flex flex-col gap-1.5">{bar(stat.before, false)}{bar(stat.after, true)}</div>
     </div>
   );
@@ -242,8 +281,8 @@ function Features({ notes, icons }: { notes: ReleaseNotes; icons?: boolean }) {
       <ul className="flex flex-col gap-4">
         {notes.features.map((f) => (
           <li key={f.id} className="flex flex-col gap-0.5">
-            <h3 className="text-copy leading-snug font-medium text-fg">{f.title}</h3>
-            <p className="text-copy leading-relaxed text-fg-2">{f.description}</p>
+            <h3 className="text-copy font-medium text-fg">{f.title}</h3>
+            <p className="text-copy text-fg-2">{f.description}</p>
           </li>
         ))}
       </ul>
@@ -255,8 +294,8 @@ function Features({ notes, icons }: { notes: ReleaseNotes; icons?: boolean }) {
         <li key={f.id} className="flex gap-3.5">
           <span aria-hidden className="ab-pill flex size-9 shrink-0 items-center justify-center rounded-[10px] bg-surface-3 text-fg-2"><Icon icon={ICONS[f.icon ?? 'sparkles']} size={17} /></span>
           <div className="min-w-0 flex-1 pt-px">
-            <h3 className="text-copy leading-5 font-semibold tracking-ui text-fg">{f.title}</h3>
-            <p className="mt-0.5 line-clamp-2 text-copy leading-[1.5] text-fg-2">{f.summary ?? f.description}</p>
+            <h3 className="text-copy font-medium tracking-ui text-fg">{f.title}</h3>
+            <p className="mt-0.5 line-clamp-2 text-copy text-fg-2">{f.summary ?? f.description}</p>
           </div>
         </li>
       ))}
@@ -289,10 +328,10 @@ export function WhatsNewDialog() {
       size="md"
       hideClose
       label={t('whatsNew.title')}
-      bodyClassName="flex flex-col overflow-hidden p-0"
+      bodyClassName="flex flex-col overflow-hidden p-0 [scrollbar-gutter:auto]"
       footer={
         <div className="flex w-full flex-col gap-2.5">
-          <Button variant="primary" size="lg" className="w-full" onClick={close}>{t('whatsNew.gotIt')}</Button>
+          <Button variant="primary" size="md" className="w-full" onClick={close}>{t('whatsNew.gotIt')}</Button>
           <div className="grid grid-cols-[1fr_auto_1fr] items-center">
             <div>
               {previous ? (
@@ -316,14 +355,14 @@ export function WhatsNewDialog() {
             className="flex min-h-0 flex-1 flex-col"
           >
             <div className="shrink-0 p-3 pb-0">
-              <ReleaseArt notes={release} />
+              {releaseFilm(release.version) ? <ReleaseFilm src={releaseFilm(release.version)!} /> : <ReleaseArt notes={release} />}
             </div>
             <div className="shrink-0 px-6 pt-4 pb-3">
               <div className="flex items-baseline gap-2">
-                <h2 className="text-title leading-6 font-semibold tracking-ui text-fg tabular-nums">{release.version}</h2>
+                <h2 className="text-title font-semibold tracking-ui text-fg tabular-nums">{release.version}</h2>
                 <span className="text-ui text-muted">{releaseDate(release.version)}</span>
               </div>
-              <p className="mt-0.5 text-copy leading-5 text-fg-2">{releaseHeadline(release)}</p>
+              <p className="mt-0.5 text-copy text-fg-2">{releaseHeadline(release)}</p>
             </div>
             <div ref={scroller} data-autofocus tabIndex={-1} className="min-h-0 flex-1 overflow-y-auto px-6 pt-2 pb-5 outline-none [mask-image:linear-gradient(to_bottom,black_calc(100%-28px),transparent)]">
               <Features notes={release} icons />
@@ -343,7 +382,7 @@ function ReleaseRow({ notes, defaultOpen, divider }: { notes: ReleaseNotes; defa
         type="button"
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
-        className="flex w-full items-center gap-2.5 rounded-control py-2.5 text-start focus-visible:outline-none focus-visible:shadow-[0_0_0_2px_var(--ab-ring)]"
+        className="flex w-full items-center gap-2.5 rounded-control py-2.5 text-start focus-visible:outline-none"
       >
         <Icon icon={ChevronRight} size={14} className={cn('shrink-0 text-muted transition-transform duration-200', open && 'rotate-90')} />
         <span className="text-copy font-medium text-fg">{releaseDate(notes.version)}</span>
@@ -355,31 +394,55 @@ function ReleaseRow({ notes, defaultOpen, divider }: { notes: ReleaseNotes; defa
   );
 }
 
-/** Settings › What's new: this version's header, which opens the update dialog, over every release (the installed one open). */
+/** how many releases the list shows until the rest are asked for */
+const RECENT = 8;
+
+/**
+ * Settings › About › What's new: this version's header, which opens the update dialog, over the latest releases; the
+ * list's last row brings every older one.
+ */
 export function WhatsNewSection() {
   const t = useT();
+  const [all, setAll] = useState(false);
   const current = notesFor(ALL, installed()) ?? ALL[0];
   if (!current) return <SettingsEmptyState>{t('whatsNew.none')}</SettingsEmptyState>;
+  const shown = all ? ALL : ALL.slice(0, RECENT);
+  const more = shown.length < ALL.length;
   return (
-    <div className="flex flex-col gap-4">
+    <SettingsGroup title={t('settings.page.whats-new')} bare>
+      <div className="flex flex-col gap-4">
       <button
         type="button"
         onClick={() => openWhatsNew(current.version)}
         aria-label={t('whatsNew.cardAria', { title: releaseHeadline(current) })}
-        className="group flex flex-col gap-3 rounded-card bg-[var(--ab-content)] p-2 pb-3 text-start shadow-[0_0_0_1px_var(--ab-hairline)] hover:bg-surface-2 focus-visible:outline-none focus-visible:shadow-[0_0_0_2px_var(--ab-bg),0_0_0_4px_var(--ab-ring)]"
+        className="group flex flex-col gap-3 rounded-card bg-[var(--ab-content)] p-2 pb-3 text-start shadow-[0_0_0_1px_var(--ab-hairline)] hover:bg-surface-2 focus-visible:outline-none"
       >
         <ReleaseArt notes={current} className="rounded-[10px]" />
         <span className="flex items-center gap-2 px-2">
-          <span className="text-copy font-semibold tracking-ui text-fg tabular-nums">{current.version}</span>
+          <span className="text-copy font-medium tracking-ui text-fg tabular-nums">{current.version}</span>
           <span className="min-w-0 flex-1 truncate text-copy text-muted">{releaseHeadline(current)}</span>
           <Icon icon={ArrowRight} size={14} className="shrink-0 text-muted transition-transform duration-200 group-hover:translate-x-0.5 group-hover:text-fg" />
         </span>
       </button>
       <SettingsCard>
         <ul className="flex flex-col px-3">
-          {ALL.map((n, i) => <ReleaseRow key={n.version} notes={n} divider={i < ALL.length - 1} defaultOpen={false} />)}
+          {shown.map((n, i) => <ReleaseRow key={n.version} notes={n} divider={more || i < shown.length - 1} defaultOpen={false} />)}
+          {more ? (
+            <li>
+              <button
+                type="button"
+                aria-expanded={false}
+                onClick={() => setAll(true)}
+                className="flex w-full items-center gap-2.5 rounded-control py-2.5 text-start text-copy text-muted hover:text-fg focus-visible:outline-none"
+              >
+                <Icon icon={ChevronDown} size={14} className="shrink-0" />
+                <span className="min-w-0 flex-1 truncate">{t('whatsNew.all')}</span>
+              </button>
+            </li>
+          ) : null}
         </ul>
       </SettingsCard>
-    </div>
+      </div>
+    </SettingsGroup>
   );
 }

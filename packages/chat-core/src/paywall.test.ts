@@ -3,7 +3,9 @@
  */
 import { describe, expect, it } from 'vitest';
 import type { CloudCatalog, CloudShape } from '@appubot/protocol';
-import { AI_TIMES, CREDIT_BONUS_NOTE, FREE_CARD, CUSTOM_CARD, PAYWALL_BREAKPOINTS, paywallCss, paywallView, stepPeople, trialBadge, trialCtaYour, trialDaysOf, trialNote, trialPriceOf, trialThen, trialTry } from './paywall';
+import { AI_TIMES, CREDIT_BONUS_NOTE, FREE_CARD, CUSTOM_CARD, PAYWALL_BREAKPOINTS, freeCard, paywallCss, paywallView, planHasTrial, startFor, stepPeople, trialBadge, trialCtaYour, trialDaysOf, trialNote, trialPlanNames, trialPriceLine, trialPriceOf, trialThen, trialTry } from './paywall';
+import { addTranslations, setLocale } from './i18n';
+import { TRANSLATIONS } from './i18n/translations';
 
 const price = (cents: number, interval: 'month' | 'year') => ({ amount: cents, currency: 'USD', display: `$${(cents / 100).toLocaleString('en-US')}`, interval, taxInclusive: false });
 const shape = (cpu: number, memory: number, disk: number): CloudShape => ({ cpu, memory, disk });
@@ -115,10 +117,85 @@ describe('the paywall', () => {
     expect(trialBadge()).toBe('Free trial');
     const v = paywallView(CATALOG, { mode: 'buy', kind: 'personal', interval: 'monthly', members: 2, trialDays: 3, trialPrice: '$1' });
     expect(v.trialPrice).toBe('$1');
-    expect(v.cells[1]!.button.label).toBe('Start 3-day trial for $1');
-    expect(v.cells[1]!.sub).toBe('3 days for $1, then billed monthly');
+    // 2026-12-19: a priced trial's card leads with it ("$1 for 3 days, then $49/mo") and its button says "Start for $1"
+    expect(v.cells[1]!.button.label).toBe('Start for $1');
+    expect(v.cells[1]!.trial).toEqual({ cost: '$1', before: 'for 3 days, then ', then: '$49/mo', after: '' });
+    expect(v.cells[1]!.sub).toBe('Billed monthly');
     // someone changing a plan is offered no trial, so no price of one either
     expect(paywallView(CATALOG, { mode: 'personal', kind: 'personal', interval: 'monthly', members: 2, current: { plan: 'pro', interval: 'monthly' }, trialDays: 3, trialPrice: '$1' }).trialPrice).toBeUndefined();
+  });
+
+  // 2026-12-19: the trial is on Starter and Pro only; Ultra is paid in full from the first day
+  describe('a trial on some plans only (`trialPlans`)', () => {
+    const SOME: CloudCatalog = { ...CATALOG, trialDays: 3, trialPlans: ['starter', 'pro'] };
+    const view = (o: Partial<Parameters<typeof paywallView>[1]> = {}) => paywallView(SOME, { mode: 'buy', kind: 'personal', interval: 'monthly', members: 2, trialDays: 3, trialPrice: '$1', ...o });
+
+    it('Starter and Pro lead with "$1 for 3 days, then …" and "Start for $1"; Ultra shows its price and is chosen as ever', () => {
+      const v = view();
+      expect(v.trialDays).toBe(3);
+      expect(v.trialPrice).toBe('$1');
+      expect(v.cells.map((c) => c.button.label)).toEqual(['Start for $1', 'Start for $1', 'Choose Ultra']);
+      expect(v.cells.map((c) => c.trial && `${c.trial.cost} ${c.trial.before}${c.trial.then}${c.trial.after}`)).toEqual(['$1 for 3 days, then $19/mo', '$1 for 3 days, then $49/mo', undefined]);
+      const ultra = v.cells[2]!;
+      expect(ultra).toMatchObject({ price: '$109', per: '/ month', sub: 'Billed monthly', struck: '' });
+      expect(ultra.trial).toBeUndefined();
+      expect(ultra.button.aria).toBe('Choose Ultra');
+      expect(v.cells[0]!.button.aria).toBe('Start for $1 of Starter, $1 for 3 days, then $19/mo');
+      // the card's own price stays as it was, for whatever reads it
+      expect(v.cells[0]).toMatchObject({ price: '$19', per: '/ month' });
+    });
+
+    it('Yearly: the trial plans say the year\'s price after the trial, with no struck price; Ultra keeps its own', () => {
+      const v = view({ interval: 'yearly' });
+      expect(v.cells[1]).toMatchObject({ struck: '', sub: '$40.83 a month, billed yearly', trial: { cost: '$1', before: 'for 3 days, then ', then: '$490/yr', after: '' } });
+      expect(v.cells[2]).toMatchObject({ price: '$1,090', struck: '$1,308' });
+      expect(v.cells[2]!.trial).toBeUndefined();
+    });
+
+    it('a free trial on some plans: their buttons start it, the others are chosen', () => {
+      const v = view({ trialPrice: undefined });
+      expect(v.cells.map((c) => c.button.label)).toEqual(['Start 3-day free trial', 'Start 3-day free trial', 'Choose Ultra']);
+      expect(v.cells.map((c) => c.sub)).toEqual(['3 days free, then billed monthly', '3 days free, then billed monthly', 'Billed monthly']);
+      expect(v.cells.every((c) => !c.trial)).toBe(true);
+    });
+
+    it('no plan on sale with the trial: none is offered', () => {
+      const v = paywallView({ ...SOME, trialPlans: [] }, { mode: 'buy', kind: 'personal', interval: 'monthly', members: 2, trialDays: 3, trialPrice: '$1' });
+      expect(v.trialDays).toBe(0);
+      expect(v.trialPrice).toBeUndefined();
+      expect(v.cells.map((c) => c.button.label)).toEqual(['Choose Starter', 'Choose Pro', 'Choose Ultra']);
+    });
+
+    it('a catalog from before `trialPlans`: every plan has it', () => {
+      expect(view().cells.length).toBe(3);
+      const old = paywallView({ ...SOME, trialPlans: undefined }, { mode: 'buy', kind: 'personal', interval: 'monthly', members: 2, trialDays: 3, trialPrice: '$1' });
+      expect(old.cells.map((c) => c.button.label)).toEqual(['Start for $1', 'Start for $1', 'Start for $1']);
+      expect(planHasTrial({}, 'ultra')).toBe(true);
+      expect(trialPlanNames({ ...SOME, trialPlans: undefined })).toBeNull();
+    });
+
+    it('the days a pick starts with, by plan; the note names the plans that have it', () => {
+      expect(trialDaysOf(SOME, null, 'starter')).toBe(3);
+      expect(trialDaysOf(SOME, null, 'ultra')).toBe(0);
+      expect(trialDaysOf(SOME, { trialDays: 3 }, 'pro')).toBe(3);
+      expect(trialDaysOf(SOME, { trialDays: 0 }, 'pro')).toBe(0);
+      expect(trialDaysOf(SOME)).toBe(3);
+      expect(trialPlanNames(SOME)).toEqual(['Starter', 'Pro']);
+      expect(trialNote(3, '$1', trialPlanNames(SOME))).toBe('Starter and Pro start with 3 days for $1. The $1 is charged when you start; the plan’s price is charged when the trial ends, unless you cancel before then.');
+      expect(trialNote(3, '$1', null)).toContain('Every plan starts with 3 days for $1');
+    });
+
+    it('in another language, the price stays where the language puts it', () => {
+      addTranslations(TRANSLATIONS);
+      setLocale('de');
+      try {
+        const line = trialPriceLine(3, '$1', '$19', 'monthly');
+        expect(line).toEqual({ cost: '$1', before: 'für 3 Tage, danach ', then: '$19/Monat', after: '' });
+        expect(startFor('$1')).toBe('Für $1 starten');
+        setLocale('ja');
+        expect(trialPriceLine(3, '$1', '$190', 'yearly')).toEqual({ cost: '$1', before: 'で3日間、その後', then: '$190/年', after: '' });
+      } finally { setLocale('en'); }
+    });
   });
 
   it('Yearly: the year’s price, twelve months struck through, the month it comes to', () => {
@@ -181,6 +258,13 @@ describe('the paywall', () => {
     expect(change.cells.map((c) => c.button.label)).toEqual(['Downgrade to Starter', 'Your plan', 'Upgrade to Ultra']);
   });
 
+  it('a plan\'s cloud storage, once the catalog gives it, in place of its computer\'s disk', () => {
+    const GB = 1024 ** 3;
+    const quotas: Record<string, number> = { starter: GB, pro: 5 * GB, ultra: 20 * GB };
+    const v = paywallView({ ...CATALOG, plans: CATALOG.plans.map((p) => (quotas[p.id] ? { ...p, storageQuotaBytes: quotas[p.id] } : p)) }, { mode: 'buy', kind: 'personal', interval: 'monthly', members: 1 });
+    expect(v.cells.map((c) => texts(c)[2])).toEqual(['1 GB storage', '5 GB storage', '20 GB storage']);
+  });
+
   it('sold out: nothing can be chosen', () => {
     expect(buy({ soldOut: true }).cells.every((c) => c.button.disabled)).toBe(true);
   });
@@ -195,5 +279,57 @@ describe('the paywall', () => {
     // flat fills: no gradient anywhere
     expect(css).not.toMatch(/gradient/);
     expect(CREDIT_BONUS_NOTE).toBe('How much AI each plan includes can change; we tell you before it does.');
+  });
+});
+
+describe('plans with Usage Credits', () => {
+  const GB = 1024 ** 3;
+  const GIVES: Record<string, { credits: number; computers: number; gb: number }> = { starter: { credits: 200, computers: 2, gb: 12 }, pro: { credits: 500, computers: 3, gb: 20 }, ultra: { credits: 1000, computers: 5, gb: 80 } };
+  const credits = <P extends { id: string }>(p: P, like = p.id) => { const { gb, ...gives } = GIVES[like]!; return { ...p, gives, storageQuotaBytes: gb * GB }; };
+  /** the plans on sale there: Max isn't among them */
+  const NEW: CloudCatalog = {
+    ...CATALOG, freeCloud: { days: 7, credits: 1, aiCredits: 10 }, plans: CATALOG.plans.filter((p) => p.id !== 'max').map((p) => credits(p)),
+    work: { ...CATALOG.work!, plans: CATALOG.work!.plans.map((p) => credits(p, p.id === 'team' ? 'pro' : 'ultra')) },
+  };
+
+  it('each card says its credits, files and computers at once, and nothing of included Claude, hours or one computer’s size', () => {
+    const v = paywallView(NEW, { mode: 'buy', kind: 'personal', interval: 'monthly', members: 1 });
+    expect(v.cells.map((c) => [c.name, c.stat, c.statSub])).toEqual([['Starter', '200', 'Usage Credits a month'], ['Pro', '500', 'Usage Credits a month'], ['Ultra', '1,000', 'Usage Credits a month']]);
+    expect(v.cells.map((c) => c.groups.map((g) => [g.title, g.rows.map((r) => r.text)]))).toEqual([
+      [['AppuBot Cloud', ['1 user', '12 GB storage', '2 cloud computers at once', 'No message limits']], ['AI', ['Credits pay for cloud computers and AI', 'Or use your ChatGPT, Claude, Grok, Copilot or Cursor plan']]],
+      [['AppuBot Cloud', ['Up to 2 users', '20 GB storage', '3 cloud computers at once']], ['AI', ['Credits pay for cloud computers and AI', 'Or use your ChatGPT, Claude, Grok, Copilot or Cursor plan']]],
+      [['AppuBot Cloud', ['Up to 5 users', '80 GB storage', '5 cloud computers at once']], ['AI', ['Credits pay for cloud computers and AI', 'Or use your ChatGPT, Claude, Grok, Copilot or Cursor plan']]],
+    ]);
+  });
+
+  it('a team’s cards say the same beside their member rows', () => {
+    const v = paywallView(NEW, { mode: 'team', kind: 'work', interval: 'monthly', members: 5 });
+    expect(v.cells.map((c) => c.stat)).toEqual(['500', '1,000', '1,000']);
+    for (const c of v.cells) expect(texts(c).join(' ')).not.toMatch(/of Claude a month|vCPU|hour/);
+    expect(v.cells[0]!.groups.map((g) => g.title)).toEqual(['AppuBot Cloud', 'AI', 'Team']);
+  });
+
+  it('a plan with no credits (a team’s) says its files and computers, and nothing of credits or included Claude', () => {
+    const none: CloudCatalog = { ...NEW, work: { ...NEW.work!, plans: NEW.work!.plans.map((p) => ({ ...p, gives: { credits: 0, computers: p.gives!.computers } })) } };
+    const v = paywallView(none, { mode: 'team', kind: 'work', interval: 'monthly', members: 2 });
+    for (const c of v.cells) {
+      expect([c.stat, c.statSub]).toEqual([undefined, undefined]);
+      expect(texts(c).join(' ')).not.toMatch(/redit|of Claude a month|vCPU/);
+    }
+    expect(v.cells[0]!.groups.slice(0, 2).map((g) => g.rows.map((r) => r.text))).toEqual([['20 GB storage', '3 cloud computers at once', 'No message limits'], ['Uses your own ChatGPT, Claude, Grok, Copilot or Cursor plan']]);
+  });
+
+  it('Free adds its days and its credit in the cloud; without them it is the card as before', () => {
+    expect(freeCard(NEW).groups.map((g) => g.title)).toEqual(['Your computer', 'AppuBot Cloud']);
+    expect(freeCard(NEW).groups[0]!.rows.at(-1)!.text).toBe('Uses your own ChatGPT, Claude, Google AI or SuperGrok plan');
+    expect(freeCard(NEW).groups[1]!.rows.map((r) => r.text)).toEqual(['7 days in the cloud', '10 Usage Credits for AI (DeepSeek)', '1 Usage Credit for a cloud computer']);
+    expect(freeCard({ freeCloud: { days: 7, credits: 1 } }).groups[1]!.rows.map((r) => r.text)).toEqual(['7 days in the cloud', '1 Usage Credit for a cloud computer']);
+    expect(freeCard(CATALOG)).toEqual(FREE_CARD);
+    expect(freeCard()).toEqual(FREE_CARD);
+  });
+
+  it('someone on a plan the catalog no longer has moves up and down from where it was', () => {
+    const v = paywallView(NEW, { mode: 'personal', kind: 'personal', interval: 'monthly', members: 1, current: { plan: 'max', interval: 'monthly' } });
+    expect(v.cells.map((c) => [c.name, c.current, c.button.label])).toEqual([['Starter', false, 'Downgrade to Starter'], ['Pro', false, 'Downgrade to Pro'], ['Ultra', false, 'Upgrade to Ultra']]);
   });
 });

@@ -19,8 +19,10 @@ import { emailSupport, openSupport } from '../../features/support/support';
 import { startVoice } from '../../features/voice/useVoiceConversation';
 import { currentVoiceRoute } from '../../features/voice/macVoice';
 import { cloudLacks } from '../../features/cloud/cloudView';
+import { noSandbox } from '../../features/cloud/useCloudLacks';
 import { openWhatsNew } from '../../features/whatsNew/WhatsNew';
 import { useComputers } from '../../features/cloud/ComputerMenu';
+import { listedComputers } from '../../features/cloud/computers';
 import { useRosters } from '../../features/cloud/rosters';
 import { openOnComputer } from '../../features/cloud/openOn';
 import { openPageHere, openSettingsHere } from '../../features/cloud/allComputers';
@@ -158,7 +160,7 @@ function actions(botId: string | null, sub: Record<PageId, Page | null>): Row[] 
     a('planning', CalendarClock, t('planning.title'), () => openPageHere('planning'), undefined, 'calendar schedule routines agenda week month'),
     a('workflows', Workflow, t('workflows.title'), () => openPageHere('workflows'), undefined, 'workflow automation steps runs approval schedule'),
     a('marketplace', Store, t('marketplace.title'), () => openPageHere('marketplace'), undefined, 'marketplace store bots skills add browse directory templates'),
-    a('usage', ChartArea, t('settings.page.usage'), () => openPageHere('usage'), undefined, 'limits plan tokens cost spend quota'),
+    a('usage', ChartArea, t('settings.page.usage'), () => openSettingsHere('usage'), undefined, 'limits plan tokens cost spend quota'),
     ...(botId && voice ? [a('voice', AudioLines, t('nav.palette.action.voice'), () => startVoice(botId, s.selectedThreadId), undefined, 'voice speak call')] : []),
     ...(s.selectedThreadId || s.selectedGroupId ? [a('find', Search, t('nav.palette.action.find'), openFind, shortcut('F'), 'search')] : []),
     ...page('model', t('nav.palette.action.model'), 'agent llm'),
@@ -166,7 +168,7 @@ function actions(botId: string | null, sub: Record<PageId, Page | null>): Row[] 
     a('apps', AppsAdd, t('nav.connectApps'), () => openMarketApps(), undefined, 'integrations gmail slack'),
     a('pair', QrCode, t('nav.palette.action.pair'), () => ui.openModal({ kind: 'pair' }), undefined, 'phone iphone android mobile qr devices'),
     // teach mode records the user's clicks and keys: where computer use runs
-    ...(TEACH && !lacks.teach ? [a('teach', GraduationCap, t('nav.palette.action.teach'), () => ui.openModal({ kind: 'teach' }), undefined, 'record skill')] : []),
+    ...(TEACH && !lacks.teach && !noSandbox() ? [a('teach', GraduationCap, t('nav.palette.action.teach'), () => ui.openModal({ kind: 'teach' }), undefined, 'record skill')] : []),
     // a remote computer's screen is the bots' own: no background mode there
     ...(COMPUTER_USE && s.settings && !lacks.background ? [a('background', MousePointerClick, background ? t('nav.palette.action.onScreen') : t('nav.palette.action.background'), () => {
       const cur = getState().settings;
@@ -238,7 +240,8 @@ function Palette({ onClose }: { onClose: () => void }) {
   const convo = useStore((s) => s.convo);
   const theme = useStore((s) => macSettingsOf(s)?.theme);
   // the other computers' bots, as the sidebar lists them (features/cloud/rosters.ts): found here too, opened on their computer
-  const { computers } = useComputers();
+  const { computers: all } = useComputers();
+  const computers = listedComputers(all);
   const rosters = useRosters((s) => s.lists);
   const away = computers.length > 1 ? computers.filter((c) => !c.current && rosters[c.key]).map((c) => ({ c, r: rosters[c.key]! })) : [];
   const awayKey = away.map(({ c }) => c.key).join(' ');
@@ -494,12 +497,12 @@ function Palette({ onClose }: { onClose: () => void }) {
       hideClose
       instant
       label={tr('nav.palette.label')}
-      className="mt-[10vh] max-h-[min(420px,calc(100vh-48px))] w-[min(640px,calc(100vw-48px))] self-start"
-      bodyClassName="flex flex-col overflow-hidden p-0!"
+      className="palette mt-[10vh] max-h-[min(420px,calc(100vh-48px))] w-[min(640px,calc(100vw-48px))] self-start"
+      bodyClassName="flex flex-col overflow-hidden p-0! [scrollbar-gutter:auto]"
     >
-      <div className="hairline-b flex shrink-0 items-center gap-2.5 px-4">
+      <div className="palette-head hairline-b flex shrink-0 items-center gap-2.5 px-4">
         {page ? (
-          <button type="button" aria-label={tr('common.back')} onClick={back} className="ab-pill squircle -ms-1 flex size-6 items-center justify-center rounded-control-sm text-muted outline-none hover:text-fg">
+          <button type="button" aria-label={tr('common.back')} onClick={back} className="ab-pill squircle -ms-1 flex size-control-xs items-center justify-center rounded-control-sm text-muted outline-none hover:text-fg">
             <Icon icon={ArrowLeft} size={17} />
           </button>
         ) : (
@@ -523,7 +526,7 @@ function Palette({ onClose }: { onClose: () => void }) {
           className="h-12 min-w-0 flex-1 bg-transparent text-copy text-fg outline-none placeholder:text-muted"
         />
         {filters.length ? (
-          <div className="-me-1.5 shrink-0">
+          <div className="palette-filters -me-1.5 shrink-0">
             <PanelTabs small items={filters.map((f) => ({ id: f, label: tr(FILTER_LABEL[f]) }))} value={filter} onChange={pickFilter} />
           </div>
         ) : null}

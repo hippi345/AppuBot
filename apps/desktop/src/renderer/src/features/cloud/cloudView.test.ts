@@ -93,11 +93,26 @@ describe('words', async () => {
     expect(pickerPlans(view(), 'monthly')[1]!.shape).toBe('8 GB RAM · 4 vCPU · 20 GB disk');
     expect(pickerPlans({ signedIn: true, paired: false }, 'monthly')).toEqual([]);
   });
+  it('the plan card and the picker show a plan\'s cloud storage once the catalog gives it, the disk until then', () => {
+    const GB = 1024 ** 3;
+    const v = { ...view(), catalog: { ...catalog, plans: catalog.plans.map((p) => (p.id === 'pro' ? { ...p, storageQuotaBytes: 5 * GB } : p)) } };
+    expect(planCard(v, 'asleep', now)!.shape).toBe('8 GB RAM · 4 vCPU · 5 GB storage');
+    expect(pickerPlans(v, 'monthly').map((p) => p.shape)).toEqual(['4 GB RAM · 2 vCPU · 12 GB disk', '8 GB RAM · 4 vCPU · 5 GB storage', '16 GB RAM · 4 vCPU · 40 GB disk']);
+  });
+  it('the plan card of a plan with no computer behind it says what the plan gives, never a computer’s size', () => {
+    const v = { ...view(), catalog: { ...catalog, plans: catalog.plans.map((p) => (p.id === 'pro' ? { ...p, storageQuotaBytes: 20 * 1024 ** 3, gives: { credits: 100, computers: 3 } } : p)) } };
+    const alone = { ...v, brain: true as const, computer: { ...v.computer!, state: 'none' as const, computer: undefined } };
+    expect(planCard(alone, 'running', now)!.shape).toBe('3 cloud computers at once · 20 GB storage');
+    expect(planCard(v, 'asleep', now)!.shape).toBe('8 GB RAM · 4 vCPU · 20 GB storage');
+  });
   it('turns off what a cloud computer lacks, nothing on a Mac', () => {
     expect(Object.values(cloudLacks({ cloud: undefined })).some(Boolean)).toBe(false);
     expect(cloudLacks({ cloud: { state: 'ok' } })).toEqual({ voice: true, power: true, permissions: true, teach: false, agentCursor: true, vaultCards: true, background: true });
   });
   it('a server lacks the screen besides: no teach, Fix your computer, plan, desktop or cloud devices; a cloud computer none of those', () => {
+    // the account's cloud brain says it by its platform: teach mode records on its computer on demand
+    expect(cloudLacks({ platform: 'cloud' })).toEqual({ voice: true, power: true, permissions: true, teach: false, agentCursor: true, vaultCards: true, background: true });
+    expect(Object.values(cloudLacks({ platform: 'darwin' })).some(Boolean)).toBe(false);
     expect(cloudLacks({ cloud: { state: 'ok', host: 'self' } })).toEqual({ voice: true, power: true, permissions: true, teach: true, agentCursor: true, vaultCards: true, background: true });
     const all = { fix: true, plan: true, desktop: true, cloudDevices: true };
     expect(serverLacks({ system: { cloud: { state: 'ok', host: 'self' } } })).toEqual(all);
@@ -225,6 +240,11 @@ describe('teams', async () => {
     expect(hasPersonalPlan(onlyTeam)).toBe(false);
     expect(cloudTargets(onlyTeam)).toEqual([{ team: 'team_acme', teamName: 'Acme', name: 'Acme Cloud Computer', warn: false }]);
     expect(targetName(view({ state: 'running', account: { name: 'Ada Lovelace' } }), undefined)).toBe('Ada’s Cloud Computer');
+    // one whose bots run in the cloud itself stays, its old computer stopped or gone
+    for (const state of ['stopped', 'deleted', 'none'] as const) {
+      const moved = { ...onlyTeam, teams: [{ ...onlyTeam.teams![0]!, computer: { state, noticeSeq: 0 }, brain: true }] };
+      expect(cloudTargets(moved)).toEqual([{ team: 'team_acme', teamName: 'Acme', name: 'Acme Cloud Computer', warn: false }]);
+    }
     // a team still being set up isn't in the switcher yet
     const settingUp = { ...onlyTeam, teams: [{ ...onlyTeam.teams![0]!, computer: { state: 'provisioning' as const, noticeSeq: 0 } }] };
     expect(teamsWithComputer(settingUp)).toEqual([]);

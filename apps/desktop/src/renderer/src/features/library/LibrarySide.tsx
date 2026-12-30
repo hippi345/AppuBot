@@ -5,7 +5,7 @@
 // open or closed and the favourites are kept per computer.
 import { useEffect, useMemo, useRef, useState, type FocusEvent, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from 'react';
 import { ANY_BOT, LIBRARY_FOLDER_NAME_MAX, type Bot } from '@appubot/protocol';
-import { ChevronDown, ChevronRight, Clock, Folder, FolderOpen, FolderPlus, Inbox, Library, MoreHorizontal, Pencil, Plus, Search, Star, Trash2, Users, Waypoints } from '../../components/ui/icons';
+import { ChevronDown, ChevronRight, Clock, Folder, FolderOpen, FolderPlus, Inbox, MoreHorizontal, Pencil, Plus, Search, Star, Trash2, Users, Waypoints } from '../../components/ui/icons';
 import { BotAvatar, Icon, Input, MENU_ITEM, Menu, Popover, ROW_HOVER, ROW_PRESS, cn, type MenuItems } from '../../components/ui';
 import { remember } from '../../lib/remembered';
 import { useStore } from '../../lib/store';
@@ -37,7 +37,7 @@ export function useSideState(): [SideState, (p: Partial<SideState>) => void] {
 }
 
 /** a row: 30px, 8px corners, the light fill under the pointer, the current one filled */
-const ROW = 'squircle flex h-[30px] w-full min-w-0 items-center gap-2 rounded-[8px] ps-2 pe-2.5 text-start text-copy outline-none focus-visible:shadow-[inset_0_0_0_1.5px_color-mix(in_srgb,var(--ab-fg)_30%,transparent)]';
+const ROW = 'squircle flex h-control w-full min-w-0 items-center gap-2 rounded-[8px] ps-2 pe-2.5 text-start text-copy outline-none';
 const ROW_IDLE = 'text-fg-2 hover:bg-[var(--page-hover)] hover:text-fg';
 const ROW_ON = 'bg-[var(--page-tool-on)] font-medium text-fg';
 /** the side's search: a 30px rounded rectangle on a light wash, its edge darker while typing */
@@ -46,16 +46,20 @@ const DROP_ROW = 'data-[drop-on=into]:bg-accent-soft data-[drop-on=into]:shadow-
 /** a folder's level in the tree: 18px further in each */
 const INDENT = 18;
 /** a row's small round button (star, plus, ⋯) */
-const ROW_BUTTON = 'grid size-6 place-items-center rounded-[6px] outline-none hover:bg-[color-mix(in_srgb,var(--ab-fg)_7%,transparent)] focus-visible:shadow-[inset_0_0_0_1.5px_color-mix(in_srgb,var(--ab-fg)_30%,transparent)] aria-expanded:bg-[color-mix(in_srgb,var(--ab-fg)_10%,transparent)] aria-expanded:text-fg';
-const SEARCH = 'squircle no-drag flex h-[var(--page-h-md)] items-center gap-2 rounded-[8px] bg-[var(--page-card)] px-2.5 text-muted shadow-[0_0_0_1px_var(--page-bar-ring)] focus-within:shadow-[0_0_0_1px_color-mix(in_srgb,var(--ab-fg)_24%,transparent)]';
+const ROW_BUTTON = 'grid size-6 place-items-center rounded-[6px] outline-none hover:bg-[color-mix(in_srgb,var(--ab-fg)_7%,transparent)] aria-expanded:bg-[color-mix(in_srgb,var(--ab-fg)_10%,transparent)] aria-expanded:text-fg';
+const SEARCH = 'squircle no-drag flex h-control items-center gap-2 rounded-[8px] bg-[var(--page-card)] px-2.5 text-muted shadow-[0_0_0_var(--ab-hair)_var(--page-bar-ring)]';
 
-export function LibrarySide({ place, onPlace, places, query, onQuery, searchLabel }: {
+export function LibrarySide({ place, slim, here, onPlace, places, query, onQuery, searchLabel }: {
   place: Place;
+  /** the place's name */
+  here: string;
   onPlace: (p: Place) => void;
   places: Places | null;
   query: string;
   onQuery: (q: string) => void;
   searchLabel: string;
+  /** no room for the places beside the files (LibraryView) */
+  slim: boolean;
 }) {
   const t = useT();
   const bots = useStore((s) => s.bots);
@@ -98,6 +102,9 @@ export function LibrarySide({ place, onPlace, places, query, onQuery, searchLabe
   const faded = (botId: string | null) => !!dragging && (botId === null || (dragBot !== ANY_BOT && botId !== dragBot));
   const fav = (id: string) => setSide({ favs: side.favs.includes(id) ? side.favs.filter((k) => k !== id) : [...side.favs, id] });
   const current = placeKey(place);
+  // with little room the files have the full width: the places open over them from the one it is in, and close on a pick
+  const [listing, setListing] = useState(false);
+  useEffect(() => setListing(false), [current, slim]);
   const mayAdd = ops ? canNest(folders, ops.byId, null) : false;
   const workflows = useMemo(() => sideWorkflows(places?.workflows ?? []), [places]);
 
@@ -218,8 +225,8 @@ export function LibrarySide({ place, onPlace, places, query, onQuery, searchLabe
   };
 
   return (
-    <nav ref={nav} aria-label={t('library.places')} onKeyDown={onKey} className="flex w-[280px] min-w-[220px] shrink-0 flex-col border-e border-[color-mix(in_srgb,var(--ab-fg)_6%,transparent)] max-[720px]:w-[clamp(150px,36%,280px)] max-[720px]:min-w-[150px]">
-      <div className="px-[11px] pt-[11px] pb-1.5">
+    <nav ref={nav} aria-label={t('library.places')} onKeyDown={onKey} data-open={listing || undefined} className="lib-side flex w-[280px] min-w-[220px] shrink-0 flex-col border-e border-[color-mix(in_srgb,var(--ab-fg)_6%,transparent)] max-[720px]:w-[clamp(150px,36%,280px)] max-[720px]:min-w-[150px]">
+      <div className="lib-side-top px-[11px] pt-[11px] pb-1.5">
         <label className={SEARCH}>
           <Icon icon={Search} size={16} className="shrink-0" />
           <input
@@ -234,12 +241,19 @@ export function LibrarySide({ place, onPlace, places, query, onQuery, searchLabe
             className="h-full min-w-0 flex-1 bg-transparent text-copy text-fg outline-none placeholder:text-muted [&::-webkit-search-cancel-button]:hidden"
           />
         </label>
+        {slim ? (
+          <button type="button" aria-expanded={listing} onClick={() => setListing((v) => !v)} className="lib-side-here">
+            <Icon icon={FolderOpen} size={16} />
+            <span className="min-w-0 flex-1 truncate text-start">{here}</span>
+            <Icon icon={ChevronDown} size={16} className={cn('text-muted', listing && 'rotate-180')} />
+          </button>
+        ) : null}
       </div>
-      <div data-drag-scroll className="min-h-0 flex-1 overflow-y-auto px-2 pt-1 pb-4">
+      <div data-drag-scroll className="lib-side-places min-h-0 flex-1 overflow-y-auto px-2 pt-1 pb-4">
         {places === null ? <SideSkeleton /> : (
           <div className="flex flex-col gap-3">
             <ul className="flex flex-col gap-0.5">
-              <li><SideRow dim={faded(null)} still={!!dragging} on={current === 'all'} lead={<Icon icon={Library} size={16} />} label={t('library.place.all')} count={places.total} onClick={() => onPlace({ kind: 'all' })} /></li>
+              <li><SideRow dim={faded(null)} still={!!dragging} on={current === 'all'} lead={<Icon icon={current === 'all' ? FolderOpen : Folder} size={16} />} label={t('library.place.all')} count={places.total} onClick={() => onPlace({ kind: 'all' })} /></li>
               <li><SideRow dim={faded(null)} still={!!dragging} on={current === 'recent'} lead={<Icon icon={Clock} size={16} />} label={t('library.place.recent')} count={places.recent} onClick={() => onPlace({ kind: 'recent' })} /></li>
               {folders.length && places.unsorted !== undefined ? (
                 <li><SideRow dim={!!dragging && (dragging.kind === 'folder' || !dragging.files.some((x) => x.folderId))} still={!!dragging} drop={{ spot: { kind: 'unsorted' }, name: t('library.place.unsorted') }} on={current === 'unsorted'} lead={<Icon icon={Inbox} size={16} />} label={t('library.place.unsorted')} count={places.unsorted} onClick={() => onPlace({ kind: 'unsorted' })} /></li>
@@ -333,7 +347,7 @@ function SideRow({ on, lead, label, count, end, onClick, action, depth = 0, open
           aria-controls={controls}
           onClick={onToggle}
           style={{ insetInlineStart: start }}
-          className="absolute top-[5px] hidden size-5 place-items-center rounded-[4px] bg-[var(--ab-surface)] text-fg-2 shadow-[0_0_0_1px_color-mix(in_srgb,var(--ab-fg)_8%,transparent)] outline-none hover:text-fg focus-visible:grid focus-visible:shadow-[0_0_0_1.5px_color-mix(in_srgb,var(--ab-fg)_30%,transparent)] group-focus-within/side:grid group-hover/side:grid"
+          className="absolute top-[5px] hidden size-5 place-items-center rounded-[4px] bg-[var(--ab-surface)] text-fg-2 shadow-[0_0_0_1px_color-mix(in_srgb,var(--ab-fg)_8%,transparent)] outline-none hover:text-fg focus-visible:grid group-focus-within/side:grid group-hover/side:grid"
         >
           <Icon icon={ChevronRight} size={14} className={cn('transition-transform duration-[120ms] ease-out', open && 'rotate-90')} />
         </button>
@@ -358,7 +372,7 @@ function Section({ id, label, closed, onToggle, action, children }: { id: string
         aria-controls={`library-side-${id}`}
         onClick={onToggle}
         onKeyDown={onKey}
-        className="group/head flex h-7 w-full items-center gap-1 rounded-[8px] px-2 text-start text-ui font-medium text-muted outline-none hover:text-fg-2 focus-visible:shadow-[inset_0_0_0_1.5px_color-mix(in_srgb,var(--ab-fg)_30%,transparent)]"
+        className="group/head flex h-7 w-full items-center gap-1 rounded-[8px] px-2 text-start text-ui font-medium text-muted outline-none hover:text-fg-2"
       >
         <span className="truncate">{label}</span>
         <Icon icon={ChevronDown} size={12} className={cn('shrink-0 transition-[transform,opacity] duration-[120ms] ease-out', closed ? '-rotate-90 opacity-100' : 'opacity-0 group-hover/head:opacity-100 group-focus-visible/head:opacity-100')} />
@@ -462,8 +476,8 @@ function NameField({ folder, depth = 0, icon }: { folder: FolderInfo; depth?: nu
   const t = useT();
   const field = useNameField(folder.id);
   return (
-    <div className="flex h-[30px] items-center">
-      <label style={depth ? { paddingInlineStart: 8 + depth * INDENT } : undefined} className="flex h-7 w-full items-center gap-2 rounded-[8px] ps-2 pe-1.5 text-copy text-fg bg-[color-mix(in_srgb,var(--ab-fg)_5%,transparent)] shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--ab-fg)_20%,transparent)] focus-within:shadow-[inset_0_0_0_1px_var(--ab-ring)]">
+    <div className="flex h-control items-center">
+      <label style={depth ? { paddingInlineStart: 8 + depth * INDENT } : undefined} className="flex h-7 w-full items-center gap-2 rounded-[8px] ps-2 pe-1.5 text-copy text-fg bg-[color-mix(in_srgb,var(--ab-fg)_5%,transparent)] shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--ab-fg)_20%,transparent)]">
         <span className="grid size-5 shrink-0 place-items-center text-muted"><Icon icon={icon} size={16} /></span>
         <input {...field} defaultValue={folder.name} aria-label={t('library.folder.name')} className="h-full min-w-0 flex-1 bg-transparent outline-none" />
       </label>

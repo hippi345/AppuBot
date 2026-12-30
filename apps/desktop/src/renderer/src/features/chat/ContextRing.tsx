@@ -42,7 +42,7 @@ export const ContextRing = memo(function ContextRing({ thread, bot }: { thread?:
           aria-expanded={open}
           title={t('chat.context.full', { pct })}
           onClick={() => { if (!open) wantCommands(thread.id); setOpen((o) => !o); }}
-          className={cn('flex size-7 items-center justify-center rounded-full hover:bg-surface-2 focus-visible:outline-none focus-visible:shadow-[0_0_0_2px_var(--ab-ring)]', tone)}
+          className={cn('flex size-7 items-center justify-center rounded-full hover:bg-surface-2 focus-visible:outline-none', tone)}
         >
           <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden>
             <circle cx="9" cy="9" r={R} fill="none" stroke="currentColor" strokeOpacity="0.18" strokeWidth="2.2" />
@@ -64,7 +64,7 @@ export const ContextRing = memo(function ContextRing({ thread, bot }: { thread?:
             <div className={cn('h-full rounded-full bg-current', tone)} style={{ width: `${Math.max(2, pct)}%` }} />
           </div>
           <p className="text-note tabular-nums text-muted">{t('chat.context.tokens', { used: formatTokens(ctx.used), size: formatTokens(ctx.size) })}</p>
-          <p className="text-note leading-snug text-muted">
+          <p className="text-note text-muted">
             {t('chat.context.explain', { name })}
           </p>
           {canCompact ? (

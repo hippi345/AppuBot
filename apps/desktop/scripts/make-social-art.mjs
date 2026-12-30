@@ -1,7 +1,6 @@
 /**
- * The X (Twitter) account's pictures, drawn from the app icon ("Orange tile", resources/icon.svg) and chat-core's avatars:
+ * The X (Twitter) account's pictures, drawn from the app icon ("Appu", resources/icon.svg) and chat-core's avatars:
  * - `x-avatar-v2.png`, 1000×1000 (X shows it as a circle, 400×400 at most): the icon's face on its orange, edge to edge.
- *   (`x-avatar.png` is the round bot from before the Orange tile; nothing writes it any more.)
  * - `x-banner.png`, 3000×1000 (X's 1500×500 at 2x): "Meet [icon] AppuBot" on the site's #0a0a0a, the crew (flat, as
  *   chat-core draws bots now) peeking up from the bottom right. X lays the profile picture over the banner's bottom left and crops its top and bottom a
  *   little on wide screens, so the words sit in the middle and nothing important is down at the left.
@@ -39,7 +38,7 @@ function faceSvg() {
 /** chat-core's avatars for the crew, without their tinted square (botAvatarSvg is TypeScript: tsx reads it) */
 function crew(list) {
   const code = `import { botAvatarSvg } from './packages/chat-core/src/botAvatar.ts';
-console.log(JSON.stringify(${JSON.stringify(list)}.map(([s, c]) => botAvatarSvg(s, c, 600).replace('<rect width="100" height="100" fill="url(#bg)"/>', '').replace('translate(15 15) scale(0.7)', 'translate(2 2) scale(0.96)'))));`;
+console.log(JSON.stringify(${JSON.stringify(list)}.map(([s, c]) => botAvatarSvg(s, c, 600, { bare: true }))));`;
   const out = execFileSync('npx', ['tsx', '-e', code], { cwd: root, encoding: 'utf8' });
   return JSON.parse(out).map(svgUrl);
 }
@@ -123,7 +122,7 @@ try {
 <img class="abs" src="${bannerUrl}" style="left:0; top:0; width:600px; height:200px">
 <img class="abs" src="${avatarUrl}" style="left:16px; top:134px; width:134px; height:134px; border-radius:50%; border:4px solid #000">
 <div class="abs" style="left:16px; top:282px; font-size:20px; font-weight:700">AppuBot</div>
-<div class="abs" style="left:16px; top:308px; font-size:15px; color:#71767b">@AppuBot_</div>`;
+<div class="abs" style="left:16px; top:308px; font-size:15px; color:#71767b">@appudotbot</div>`;
   writeFileSync(join(out, 'x-profile-preview.png'), (await render(600, 340, mock, 2)).toPNG());
   console.log(`wrote x-avatar-v2.png, x-banner.png and x-profile-preview.png in ${out}`);
 } finally {

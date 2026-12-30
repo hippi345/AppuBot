@@ -8,7 +8,8 @@ import type { FileAttachment } from '@appubot/protocol';
 import { bytes, fileKind, fileKindLabel, fileTitle, type FileKind } from '@appubot/chat-core';
 import { BarChart3, ChevronRight, Download, ExternalLink, File, FileText, FolderSearch, Image, Music, Paperclip, Play, Video, type IconComponent } from '../../components/ui/icons';
 import { Button, EmptyState, Icon, RevealImg, Skeleton, Spinner, Tooltip, cn } from '../../components/ui';
-import { PanelHeader, ROW_HOVER } from '../../components/layout/PanelChrome';
+import { ROW_HOVER } from '../../components/layout/PanelChrome';
+import { PanelCard, PanelScroll } from '../../components/layout/PanelRows';
 import { call } from '../../lib/actions';
 import { native } from '../../lib/native';
 import { openFile } from '../../lib/openFile';
@@ -33,7 +34,7 @@ import { t, useT } from '../../lib/i18n';
  * the whole row (a page, or a picture or clip alone), so it is a short card, never a poster */
 const TILE_BOX = 'chat-page relative block aspect-[4/3] w-full overflow-hidden rounded-[14px] bg-agent-bubble';
 const WIDE_BOX = 'chat-page relative block aspect-[2/1] w-full overflow-hidden rounded-[14px] bg-agent-bubble';
-const TILE = 'group/tile flex w-full min-w-0 flex-col gap-1.5 rounded-[14px] text-start outline-none focus-visible:shadow-[0_0_0_2px_var(--ab-ring)]';
+const TILE = 'group/tile flex w-full min-w-0 flex-col gap-1.5 rounded-[14px] text-start outline-none';
 const TILE_NAME = 'block truncate px-0.5 text-ui font-medium text-fg';
 
 /** Where the file is kept, from a tile's corner (under the pointer): Finder, or a download from a remote computer. */
@@ -51,7 +52,7 @@ function TileActions({ f }: { f: FileAttachment }) {
           aria-label={t('files.actionOn', { action: label, name: fileTitle(f) })}
           onClick={(e) => { e.stopPropagation(); e.preventDefault(); if (remote) void downloadRemoteFile(f); else if (f.path) void native().showInFolder(f.path); }}
           onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.stopPropagation(); e.preventDefault(); if (remote) void downloadRemoteFile(f); else if (f.path) void native().showInFolder(f.path); } }}
-          className="ab-pill grid size-7 place-items-center rounded-control bg-[color-mix(in_srgb,var(--ab-content)_78%,transparent)] text-fg-2 backdrop-blur-sm outline-none hover:text-fg focus-visible:shadow-[0_0_0_2px_var(--ab-ring)]"
+          className="ab-pill grid size-control-sm place-items-center rounded-control bg-[color-mix(in_srgb,var(--ab-content)_78%,transparent)] text-fg-2 backdrop-blur-sm outline-none hover:text-fg"
         >
           <Icon icon={remote ? Download : FolderSearch} size={14} />
         </span>
@@ -177,7 +178,7 @@ export function AudioRow({ f, actions }: { f: FileAttachment; actions?: ReactNod
   return (
     <div className={cn('group rounded-row px-2 py-1.5', !open && ROW_HOVER)}>
       <div className="flex items-center gap-2">
-        <button type="button" aria-expanded={open} onClick={() => setOpen((o) => !o)} className="flex min-w-0 flex-1 items-center gap-2.5 rounded-[8px] text-start outline-none focus-visible:shadow-[0_0_0_2px_var(--ab-ring)]" title={f.name}>
+        <button type="button" aria-expanded={open} onClick={() => setOpen((o) => !o)} className="flex min-w-0 flex-1 items-center gap-2.5 rounded-[8px] text-start outline-none" title={f.name}>
           <span className={cn('ab-pill flex size-8 shrink-0 items-center justify-center rounded-[8px] bg-surface-2', open ? 'text-fg' : 'text-fg-2')}>
             <Icon icon={Music} size={16} />
           </span>
@@ -237,7 +238,7 @@ export function FileRow({ f, chat, actions }: { f: FileAttachment; chat?: ChatRe
   const pdf = f.mimeType === 'application/pdf' || f.mimeType.startsWith('text/');
   return (
     <div className={cn('group flex items-center gap-2 rounded-row px-2 py-1.5', ROW_HOVER)}>
-      <button type="button" onClick={open} className="flex min-w-0 flex-1 items-center gap-2.5 rounded-[8px] text-start outline-none focus-visible:shadow-[0_0_0_2px_var(--ab-ring)]" title={f.name}>
+      <button type="button" onClick={open} className="flex min-w-0 flex-1 items-center gap-2.5 rounded-[8px] text-start outline-none" title={f.name}>
         <span className="ab-pill flex size-8 shrink-0 items-center justify-center rounded-[8px] bg-surface-2 text-fg-2">
           <Icon icon={pdf ? FileText : File} size={16} />
         </span>
@@ -304,14 +305,14 @@ function Section({ sec, count, children }: { sec: (typeof SECTIONS)[number]; cou
         type="button"
         aria-expanded={open}
         onClick={toggle}
-        className={cn('flex w-full items-center gap-2.5 rounded-row px-2 py-1.5 text-start outline-none focus-visible:shadow-[0_0_0_2px_var(--ab-ring)]', ROW_HOVER)}
+        className="panel-item -mx-1 w-[calc(100%+8px)]! px-1!"
       >
-        <span className="ab-pill flex size-8 shrink-0 items-center justify-center rounded-[8px] bg-surface-2 text-fg-2"><Icon icon={sec.icon} size={16} /></span>
-        <span className="min-w-0 flex-1 truncate text-copy font-medium text-fg">{t(sec.label)}</span>
+        <span className="ab-pill flex size-9 shrink-0 items-center justify-center rounded-[12px] bg-surface-2 text-fg-2"><Icon icon={sec.icon} size={17} /></span>
+        <span className="panel-item-title min-w-0 flex-1 font-medium">{t(sec.label)}</span>
         <span className="shrink-0 text-ui text-muted tabular-nums">{count}</span>
         <Icon icon={ChevronRight} size={15} className={cn('shrink-0 text-muted transition-transform duration-200 ease-rare', open && 'rotate-90')} />
       </button>
-      {open ? <div className="pt-1 ps-1">{children}</div> : null}
+      {open ? <div className="pt-2 pb-1">{children}</div> : null}
     </section>
   );
 }
@@ -356,51 +357,48 @@ export function FilesPanel() {
   };
 
   return (
-    <div className="flex h-full flex-col">
-      <PanelHeader />
-      <div className="flex-1 overflow-y-auto px-2.5 pb-4">
-        {files.length === 0 ? (
-          !shown && (connected || !readBefore) ? (
-            <Skeleton />
-          ) : shown && !shown.ok ? (
-            <EmptyState
-              icon={Paperclip} title={t('files.loadFailed')}
-              action={<Button size="sm" variant="secondary" onClick={() => { setAnswered(null); setAttempt((n) => n + 1); }}>{t('chat.failure.retry')}</Button>}
-            />
-          ) : (
-            <EmptyState
-              icon={Paperclip}
-              title={t('files.empty.title')}
-              body={t('files.empty.body')}
-            />
-          )
+    <PanelScroll>
+      {files.length === 0 ? (
+        !shown && (connected || !readBefore) ? (
+          <Skeleton />
+        ) : shown && !shown.ok ? (
+          <EmptyState
+            icon={Paperclip} title={t('files.loadFailed')}
+            action={<Button size="sm" variant="secondary" onClick={() => { setAnswered(null); setAttempt((n) => n + 1); }}>{t('chat.failure.retry')}</Button>}
+          />
         ) : (
-          // one gallery for every picture in the tab; the files by kind, each a row that opens to show them
-          <div data-image-gallery className="flex flex-col gap-1">
-            {SECTIONS.map((sec) => {
-              const items = files.filter((f) => fileKind(f) === sec.kind);
-              if (!items.length) return null;
-              return (
-                <Section key={sec.kind} sec={sec} count={items.length}>
-                  {sec.kind === 'audio' || sec.kind === 'file' ? (
-                    <ul className="flex flex-col gap-px">
-                      {items.map((f) => <li key={f.id}>{sec.kind === 'audio' ? <AudioRow f={f} /> : <FileRow f={f} />}</li>)}
-                    </ul>
-                  ) : (
-                    // pictures and clips two to a row (a lone one across both); a visual across the whole row, where it reads
-                    <ul className="grid grid-cols-2 gap-x-2.5 gap-y-3 px-1.5 pt-1 pb-2">
-                      {items.map((f) => {
-                        const wide = sec.kind === 'page' || items.length === 1;
-                        return <li key={f.id} className={cn('min-w-0', wide && 'col-span-2')}>{tile(f, wide)}</li>;
-                      })}
-                    </ul>
-                  )}
-                </Section>
-              );
-            })}
-          </div>
-        )}
-      </div>
-    </div>
+          <EmptyState
+            icon={Paperclip}
+            title={t('files.empty.title')}
+            body={t('files.empty.body')}
+          />
+        )
+      ) : (
+        // one gallery for every picture in the tab; the files by kind, each a row that opens to show them
+        <div data-image-gallery className="flex flex-col gap-1">
+          {SECTIONS.map((sec) => {
+            const items = files.filter((f) => fileKind(f) === sec.kind);
+            if (!items.length) return null;
+            return (
+              <Section key={sec.kind} sec={sec} count={items.length}>
+                {sec.kind === 'audio' || sec.kind === 'file' ? (
+                  <PanelCard list><ul className="flex flex-col gap-px">
+                    {items.map((f) => <li key={f.id}>{sec.kind === 'audio' ? <AudioRow f={f} /> : <FileRow f={f} />}</li>)}
+                  </ul></PanelCard>
+                ) : (
+                  // pictures and clips two to a row (a lone one across both); a visual across the whole row, where it reads
+                  <ul className="grid grid-cols-2 gap-x-2.5 gap-y-3 pb-1">
+                    {items.map((f) => {
+                      const wide = sec.kind === 'page' || items.length === 1;
+                      return <li key={f.id} className={cn('min-w-0', wide && 'col-span-2')}>{tile(f, wide)}</li>;
+                    })}
+                  </ul>
+                )}
+              </Section>
+            );
+          })}
+        </div>
+      )}
+    </PanelScroll>
   );
 }

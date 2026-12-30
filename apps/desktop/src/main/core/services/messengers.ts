@@ -15,6 +15,7 @@ import { readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { MessengerSchema, newId, type ChannelPerson, type FileAttachment, type Messenger, type MessengerKind, type MethodParams, type Part, type QuestionForm, type WhatsappMode, type WorkflowRole } from '@appubot/protocol';
 import type { CoreCtx } from '../context';
+import { resting } from '../memberAccess';
 import type { StoredMessenger } from '../store';
 import { errMsg, RpcError } from '../util';
 import { machineParams, t } from '../i18n';
@@ -25,6 +26,7 @@ import { WhatsappClient, whatsappSignedIn } from './whatsappClient';
 import { ImessageClient, type ImessageOptions } from './imessageClient';
 import { ImessageSetup, isImessageReturn } from './imessageSetup';
 import { ContactCards, type CardFile } from './contactCard';
+import { hosted } from '../mode';
 
 /** Where a turn answers: a conversation, a Slack thread in it, and the message it answers. */
 export interface Place { conv: string; thread?: string; replyTo?: string }
@@ -101,6 +103,8 @@ const ID_PREFIX: Record<MessengerKind, string> = { slack: 'sl', discord: 'dc', w
 const PENDING_MAX = 20;
 /** the waits between a connection lost for a passing reason and the next try (then every last one) */
 export const MESSENGER_RETRY_MS = [5_000, 30_000, 120_000, 600_000];
+/** where Photon rings a cloud computer's iMessage doorbell: `/photon/<account id>` (checked by its signature) */
+export const IMESSAGE_HOOK_PATH = '/photon/';
 
 /** A turn a service started: where its reply (and what it asks on the way) goes, and who it answers. */
 interface Turn { runnerId: string; place: Place; threadId: string; who?: string; sentFiles?: Set<string>; sending?: Promise<void> }
@@ -309,9 +313,22 @@ export class MessengersService {
 
   /* --------------------------------------------------------- connecting */
 
+  /** its bot is a removed member's: it connects again when they are back */
+  private rests(m: StoredMessenger): boolean { return resting(this.ctx, this.ctx.s.bots.get(m.botId ?? '')); }
+  private connects(m: StoredMessenger): boolean { return m.enabled && this.signedIn(m) && !this.rests(m); }
+
+  /** Someone was removed or came back: their bots' accounts disconnect or connect again. */
+  async peopleChanged(): Promise<void> {
+    await Promise.all(this.all().filter((m) => m.enabled && this.signedIn(m)).map((m) => {
+      const up = this.live.has(m.id);
+      if (this.rests(m)) return up || this.retries.has(m.id) ? this.disconnect(m.id) : undefined;
+      return up ? undefined : this.restart(m.id).catch((e) => this.ctx.log.warn(`${m.kind} ${m.id}: could not connect again`, errMsg(e)));
+    }));
+  }
+
   /** every account that is on and signed in */
   async start(): Promise<void> {
-    await Promise.all(this.all().filter((m) => m.enabled && this.signedIn(m)).map((m) => this.restart(m.id)));
+    await Promise.all(this.all().filter((m) => this.connects(m)).map((m) => this.restart(m.id)));
   }
 
   async stop(markStopped = true): Promise<void> {
@@ -320,11 +337,34 @@ export class MessengersService {
 
   /** after a wake or a restore from sleep the sockets are dead: every account connects again */
   async afterWake(): Promise<void> {
-    await Promise.all(this.all().filter((m) => m.enabled && this.signedIn(m)).map((m) => this.restart(m.id)));
+    await Promise.all(this.all().filter((m) => this.connects(m)).map((m) => this.restart(m.id)));
   }
 
   /** the accounts that are connected now */
   listening(): string[] { return this.all().filter((m) => m.status === 'connected' && this.live.has(m.id)).map((m) => m.id); }
+
+  /** iMessage connected on a cloud computer: its doorbell is made or checked (`ImessageSetup.ensureDoorbell`) */
+  private doorbellUp(id: string): void {
+    const publicUrl = hosted(this.ctx.deps)?.publicUrl;
+    if (!publicUrl) return;
+    void this.imessage.ensureDoorbell(id, `${publicUrl.replace(/\/+$/, '')}${IMESSAGE_HOOK_PATH}${id}`)
+      .catch((e) => this.ctx.log.warn(`imessage ${id}: the doorbell could not be set`, errMsg(e)));
+  }
+
+  /**
+   * Photon rang an iMessage account's doorbell (`IMESSAGE_HOOK_PATH`): the request itself woke the computer, and the
+   * stream brings the message, so a stream that isn't up opens now. The HTTP status to answer: 404 for an account
+   * that isn't here, 400 for a delivery that isn't Photon's, 410 for one switched off (Photon turns the destination off
+   * and stops waking the computer for it, until `doorbellUp` turns it on again).
+   */
+  doorbell(id: string, headers: { id?: string; timestamp?: string; signature?: string }, body: string): number {
+    const m = this.stored(id);
+    if (!m || m.kind !== 'imessage') return 404;
+    if (!this.imessage.doorbellRang(id, headers, body)) return 400;
+    if (!m.enabled || !this.signedIn(m)) return 410;
+    if (!this.live.has(id)) void this.restart(id).catch((e) => this.ctx.log.warn(`imessage ${id}: reconnecting failed`, errMsg(e)));
+    return 204;
+  }
 
   private async disconnect(id: string, markStopped = true): Promise<void> {
     const r = this.retries.get(id);
@@ -347,7 +387,7 @@ export class MessengersService {
     const m = this.stored(id);
     if (!m) return;
     if (!this.signedIn(m) && !signIn) { this.save(id, { status: 'needs-sign-in', error: undefined }); return; }
-    if (!m.enabled) { this.save(id, { status: 'stopped', error: undefined }); return; }
+    if (!m.enabled || this.rests(m)) { this.save(id, { status: 'stopped', error: undefined }); return; }
     if (m.kind === 'imessage' && !this.imessage.transportOptions(id)) { this.save(id, { status: 'needs-sign-in' }); return; }
     if (!retry) this.retries.delete(id);
     const factory = this.transports[m.kind as MessengerKind];
@@ -361,7 +401,7 @@ export class MessengersService {
           if (!mine()) return;
           // a sign-in that just finished: its code goes, and what the account is called comes
           this.save(id, { status: s, error: undefined, ...(s === 'connected' ? { qr: undefined, pairingCode: undefined, ...tr.face?.() } : {}) });
-          if (s === 'connected') this.retries.delete(id);
+          if (s === 'connected') { this.retries.delete(id); if (m.kind === 'imessage') this.doorbellUp(id); }
         },
         signIn: (c) => { if (mine()) this.save(id, { qr: c.qr, pairingCode: c.pairingCode }); },
         failed: (e) => { if (mine()) void this.lost(id, e); },
@@ -488,7 +528,7 @@ export class MessengersService {
     this.ctx.s.notifications.notify({
       title: t('notify.messengers.requestTitle', { name: bot?.name ?? t('telegram.pair.yourBot') }),
       body: t('notify.messengers.request', { who: msg.user.name ?? msg.user.id, service: MESSENGER_NAMES[m.kind as MessengerKind] ?? m.kind }),
-      level: 'info', about: 'channel',
+      level: 'info', about: 'channel', ...(bot ? { botIds: [bot.id] } : {}),
     });
   }
 

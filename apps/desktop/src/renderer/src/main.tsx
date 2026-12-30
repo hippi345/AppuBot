@@ -9,7 +9,10 @@ import { TooltipHost } from './components/ui/Tooltip';
 import './index.css';
 import { markOnce } from './lib/perfMarks';
 import { applyLanguage, i18nReady } from './lib/i18n';
+import { IS_WEB } from './lib/platform';
 import { watchWithin } from './lib/withinMarks';
+import { watchMissingParts } from './web/missingPart';
+import { endStart } from './web/startScreen';
 
 markOnce('appubot:bundle-evaluated');
 // rows and bars that show while a menu inside is open or a control inside has keyboard focus (lib/withinMarks.ts)
@@ -37,12 +40,14 @@ const DrawApp = lazy(() => import('./features/floating/draw/DrawApp').then((m) =
 // other apps: `?view=talk`, `?view=glance`, `?view=dock`
 const view = new URLSearchParams(window.location.search);
 const bar = view.get('view') === 'voicebar' ? view.get('bot') : null;
+// a call with one of the account's brain's bots (`&cloud=1`): the page talks to the brain's gateway, not this Mac
+const barCloud = view.get('cloud') === '1';
 const SIDE_VIEWS = { talk: TalkApp, glance: GlanceApp, dock: DockApp, draw: DrawApp } as const;
 const Side = SIDE_VIEWS[view.get('view') as keyof typeof SIDE_VIEWS] ?? null;
 
 const render = () => createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
-    {bar ? <Suspense fallback={null}><VoiceBarApp botId={bar} /></Suspense>
+    {bar ? <Suspense fallback={null}><VoiceBarApp botId={bar} cloud={barCloud} /></Suspense>
       : view.get('view') === 'controlbar' ? <Suspense fallback={null}><ControlBarApp /></Suspense>
       : view.get('view') === 'dashboard' ? <Suspense fallback={null}><DashboardWindowApp /></Suspense>
       : view.get('view') === 'avatars' && AvatarGallery ? <Suspense fallback={null}><AvatarGallery /></Suspense>
@@ -52,6 +57,6 @@ const render = () => createRoot(document.getElementById('root')!).render(
   </React.StrictMode>,
 );
 // a language other than English: its strings (a chunk of their own) first, so the window never starts in English
-const start = () => { applyLanguage(); render(); };
+const start = () => { applyLanguage(); if (IS_WEB) watchMissingParts(); if (view.has('view')) endStart(); render(); };
 const ready = i18nReady();
 if (ready) void ready.then(start); else start();

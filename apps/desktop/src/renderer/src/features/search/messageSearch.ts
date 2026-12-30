@@ -7,6 +7,7 @@ import type { MessageSearchHit } from '@appubot/protocol';
 import { rpc } from '../../lib/gateway';
 import { featureUsed } from '../../lib/analytics';
 import { loadConversation, openThread } from '../../lib/actions';
+import { filesDeleted } from '../../lib/deletedFiles';
 import { getState, mergeConversation } from '../../lib/store';
 import { JUMP_EVENT, type JumpRequest } from '../chat/Transcript';
 
@@ -21,7 +22,7 @@ export interface BotHits { botId: string; chats: ChatHits[] }
 export const canSearchMessages = (): boolean => !!getState().system?.messageSearch;
 
 /** The computer's hits for `query`; null where it can't search. */
-export async function searchMessages(query: string, limit = 60): Promise<{ hits: MessageSearchHit[]; indexing: boolean } | null> {
+export async function searchMessages(query: string, limit = 60): Promise<{ hits: MessageSearchHit[]; indexing: boolean; archivedBefore?: number } | null> {
   if (!canSearchMessages() || !query.trim()) return null;
   featureUsed('search');
   return rpc('search.messages', { query, limit });
@@ -53,6 +54,7 @@ export async function openMessage(threadId: string, messageId: string): Promise<
     if (!oldest) break;
     const page = await rpc('threads.history', { id: threadId, limit: PAGE, before: { id: oldest.id, createdAt: oldest.createdAt, role: oldest.role } }).catch(() => null);
     if (!page) break;
+    filesDeleted(page.deletedFiles ?? []);
     mergeConversation(threadId, page.messages, { hasMore: page.hasMore });
   }
   // the chat draws first, then is told where to go

@@ -4,11 +4,12 @@
 // click closes it; what was typed waits for the bot's next opening.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { MotionConfig } from 'motion/react';
-import { foldRoutineRuns, routineOf, sentBubble, type RosterRow, type TranscriptItem } from '@appubot/chat-core';
+import { foldRoutineRuns, routineOf, type RosterRow, type TranscriptItem } from '@appubot/chat-core';
 import { botAccentVars } from '@appubot/theme';
 import type { Message } from '@appubot/protocol';
 import { ArrowUp, ExternalLink, X } from '../../components/ui/icons';
 import { BotAvatar, Button, Icon, StatusOrb, Tooltip, cn } from '../../components/ui';
+import { useBotFill } from '../../lib/botFill';
 import { call, loadConversation, sendMessage } from '../../lib/actions';
 import { isComposingKey, isSendKey } from '../../lib/appearance';
 import { useGatewayBoot } from '../../lib/boot';
@@ -66,7 +67,7 @@ function StripItem({ row, open, onClick }: { row: RosterRow; open: boolean; onCl
         onClick={onClick}
         style={{ borderRadius: STRIP_RADIUS - STRIP_INSET }}
         className={cn(
-          'ab-press squircle grid size-11 place-items-center outline-none focus-visible:shadow-[inset_0_0_0_2px_var(--ab-ring)]',
+          'ab-press squircle grid size-11 place-items-center outline-none',
           open ? TILE_ON : TILE_HOVER,
         )}
       >
@@ -101,7 +102,7 @@ function MiniChat({ row, edge, onClose }: { row: RosterRow; edge: 'left' | 'righ
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const scroller = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
-  const tone = sentBubble(bot.color);
+  const tone = useBotFill(bot.color);
   const roundStyle = { backgroundColor: tone.fill, color: tone.ink };
 
   useEffect(() => { if (threadId) void loadConversation(threadId); }, [threadId]);

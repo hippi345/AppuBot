@@ -46,8 +46,8 @@ function PhoneAppCode({ url, device, via, get, size }: { url: string; device: st
       <span className="flex items-center justify-center rounded-[10px] bg-white p-1.5 shadow-[0_0_0_.5px_rgba(0,0,0,.14)]" style={{ width: size + 12, height: size + 12 }}>
         {qr ? <img src={qr} alt="" width={size} height={size} draggable={false} className="rounded-[4px]" /> : <span className="block rounded-[4px] bg-[#f0f0f0]" style={{ width: size, height: size }} />}
       </span>
-      <span className="text-note font-medium leading-tight text-fg">{device}</span>
-      <span className="-mt-1 text-[11px] leading-tight text-muted group-hover:text-fg-2">{via}</span>
+      <span className="text-note font-medium text-fg">{device}</span>
+      <span className="-mt-1 text-tiny text-muted group-hover:text-fg-2">{via}</span>
     </button>
   );
 }
@@ -88,7 +88,7 @@ export function PhoneAppDialog({ open, onClose }: { open: boolean; onClose: () =
             <a
               key={s.key} href={s.url} aria-label={t(s.label)} title={t(s.label)}
               onClick={(e) => { e.preventDefault(); void native().openExternal(s.url); }}
-              className="flex rounded-[8px] focus-visible:shadow-[0_0_0_2px_var(--ab-ring)] focus-visible:outline-none"
+              className="flex rounded-[8px] focus-visible:outline-none"
             >
               <img src={s.src} alt={t(s.label)} draggable={false} style={{ height: s.height, margin: s.margin }} />
             </a>

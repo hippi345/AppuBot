@@ -1,19 +1,17 @@
-// Settings › Global: what every bot takes unless it has its own. The model and permissions are followed by every bot
-// that hasn't picked its own (`Bot.follows`; its Details' pickers end with "Default" for one it has), the language they write in,
-// their backup models (a bot's own list replaces them), About you (ABOUT-YOU.md, at the start of each new chat) and
-// the instructions every bot gets before its own.
+// Settings › Bots' first section (id `global`): what every bot takes unless it has its own. The model and permissions
+// are followed by every bot that hasn't picked its own (`Bot.follows`; its Details' pickers end with "Default" for one
+// it has), the language they write in and their backup models (a bot's own list replaces them). About you and the
+// instructions every bot gets follow it on the page (Instructions.tsx).
 import { useState } from 'react';
 import { offersFastMode, type Settings } from '@appubot/protocol';
 import { Button, Select } from '../../../components/ui';
-import { ChevronLeft, ChevronRight } from '../../../components/ui/icons';
+import { ChevronRight } from '../../../components/ui/icons';
 import { useStore } from '../../../lib/store';
 import { LOCALES, useT } from '../../../lib/i18n';
 import { ModelPicker } from '../../providers/ModelPicker';
 import { PermissionPicker } from '../../providers/PermissionPicker';
 import { BackupList } from '../../bots/BackupModels';
-import { AboutYouEditor } from './AboutYou';
-import { InstructionsEditor } from './Instructions';
-import { SectionLoading, SettingRow, SettingsGroup, updateSettings } from './shared';
+import { InnerPage, SectionLoading, SettingRow, SettingsGroup, updateSettings } from './shared';
 
 /** the pickers hug what they say, and give way (the profile's name truncating) before the row's title does */
 const CONTROL = 'sm:min-w-0 sm:max-w-[60%] sm:shrink';
@@ -22,18 +20,14 @@ const CONTROL = 'sm:min-w-0 sm:max-w-[60%] sm:shrink';
 function DefaultBackups({ settings, onBack }: { settings: Settings; onBack: () => void }) {
   const t = useT();
   return (
-    <div className="space-y-4">
-      <div className="-ms-2 flex items-center gap-1">
-        <Button size="icon-sm" variant="ghost" icon={ChevronLeft} aria-label={t('common.back')} onClick={onBack} />
-        <h2 className="text-title font-semibold text-fg">{t('bots.panel.backups')}</h2>
-      </div>
+    <InnerPage title={t('bots.panel.backups')} onBack={onBack}>
       <BackupList
         settings
         list={settings.defaultBackups ?? []}
         own={{ providerId: settings.defaultProviderId, modelId: settings.defaultModelId }}
         save={(defaultBackups) => void updateSettings({ defaultBackups })}
       />
-    </div>
+    </InnerPage>
   );
 }
 
@@ -93,10 +87,6 @@ export function GlobalSection() {
           </SettingRow>
         ) : null}
       </SettingsGroup>
-
-      <AboutYouEditor title={t('settings.page.about-you')} />
-
-      <InstructionsEditor title={t('settings.page.instructions')} />
     </div>
   );
 }

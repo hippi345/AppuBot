@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { motion } from 'motion/react';
-import { setupComputer, setupTrialTerms, withMachine } from '@appubot/chat-core';
+import { BRAIN_FREE_DAYS, plansGiveCredits, setupComputer, setupTrialTerms, trialTry, withMachine } from '@appubot/chat-core';
 import { Check, Cloud, ExternalLink, type IconComponent } from '../../components/ui/icons';
 import { Button, Icon, StatusOrb } from '../../components/ui';
 import { buyCloud, loadCloud, signInToCloud, useCloud } from '../cloud/cloudAccount';
@@ -52,6 +52,7 @@ export function CloudSetupStep({ stage, pick, trialDays, trialPrice, opening, on
   const t = useT();
   const { thisMachine } = machineParams();
   const busy = useCloud((s) => s.busy);
+  const credits = useCloud((s) => plansGiveCredits(s.view?.catalog));
   const waiting = stage.kind === 'loading' || stage.kind === 'sign-in' || stage.kind === 'making' || (stage.kind === 'plans' && !!pick);
   useEffect(() => {
     if (!waiting) return;
@@ -112,10 +113,19 @@ export function CloudSetupStep({ stage, pick, trialDays, trialPrice, opening, on
       case 'ready':
         // a returning account with more than one: each to open, or a start on this computer
         if (stage.computers) return { mark: <Mark icon={Cloud} tone="quiet" />, title: t('onboarding.cloud.welcomeBack'), list: stage.computers, second: useOwn };
+        // the account's cloud brain on no plan: its free week, which starts with the first message there
+        if (stage.free) {
+          return {
+            mark: <Mark icon={Cloud} />,
+            title: t('onboarding.cloud.ready', { name: stage.name }),
+            primary: { title: trialTry(BRAIN_FREE_DAYS), loading: opening, onClick: () => onOpen(stage.team) },
+            second: useOwn,
+          };
+        }
         return {
           mark: <Mark icon={Check} tone="success" />,
           title: t('onboarding.cloud.ready', { name: stage.name }),
-          body: t('onboarding.cloud.readyBody', { thisMachine }),
+          body: t(credits ? 'onboarding.cloud.readyBodyCredits' : 'onboarding.cloud.readyBody', { thisMachine }),
           primary: { title: t('onboarding.cloud.open'), loading: opening, onClick: () => onOpen(stage.team) },
           second: useOwn,
         };
@@ -148,9 +158,9 @@ export function CloudSetupStep({ stage, pick, trialDays, trialPrice, opening, on
       secondary={screen.second}
     >
       {screen.list ? <ComputerList computers={screen.list} opening={opening} onOpen={onOpen} /> : null}
-      {screen.note ? <p className="text-center text-ui leading-relaxed text-balance text-muted">{screen.note}</p> : null}
+      {screen.note ? <p className="text-center text-ui text-balance text-muted">{screen.note}</p> : null}
       {screen.quiet ? (
-        <button type="button" onClick={onOwn} className="ab-pill squircle no-drag mx-auto mt-3 block rounded-control-sm px-3 py-1.5 text-ui text-muted hover:text-fg focus-visible:outline-none focus-visible:shadow-[0_0_0_2px_var(--ab-ring)]">
+        <button type="button" onClick={onOwn} className="ab-pill squircle no-drag mx-auto mt-3 block rounded-control-sm px-3 py-1.5 text-ui text-muted hover:text-fg focus-visible:outline-none">
           {own}
         </button>
       ) : null}
