@@ -28,13 +28,12 @@ html[data-keyboard] .app-bar { display: none; }
 /* the list */
 html[data-narrow] .sidebar-top button { width: 44px; height: 44px; }
 
-/* no pointer to bring it out: a bot's chevron always shows, so a tap by its name never opens its threads unseen */
-html[data-narrow] .bot-chevron { opacity: 1; }
 
 /* the open chat */
 html[data-narrow] .chat-identity-frame { --chat-top-room: calc(var(--chat-identity-room, 88px) + env(safe-area-inset-top, 0px)); }
 html[data-narrow] .chat-identity { top: env(safe-area-inset-top, 0px); }
 html[data-narrow] .chat-identity .chat-identity-mini { width: 44px; height: 44px; }
+html[data-narrow] .chat-mini-dot { top: 7px; inset-inline-end: 7px; }
 html[data-narrow] .chat-identity-side { top: 8px; }
 html[data-narrow] .chat-identity-name { max-width: 52vw; }
 html[data-narrow] .chat-dock { padding: 0 12px max(12px, env(safe-area-inset-bottom, 0px)); }

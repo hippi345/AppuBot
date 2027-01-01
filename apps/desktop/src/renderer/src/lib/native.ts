@@ -81,6 +81,9 @@ const fallback: AppuBotDesktopApi = {
   glanceHit: () => undefined,
   glanceActive: () => undefined,
   onGlancePointer: () => () => undefined,
+  onGlanceTap: () => () => undefined,
+  notchTaps: async () => ({ notch: false, missing: false }),
+  calibrateNotch: () => () => undefined,
   onHeyAppuOpen: () => () => undefined,
   onHeyAppuTalk: () => () => undefined,
   heyAppuTalking: () => undefined,
@@ -98,6 +101,9 @@ const fallback: AppuBotDesktopApi = {
 /** Access the Electron preload API (or a harmless fallback). */
 /** One of the app's `appubot://` links in this build's own scheme: where a sign-in in the browser comes back to. */
 export const ownLink = (link: string): string => link.replace(/^appubot:/, `${native().linkScheme}:`);
+
+/** the browser preview's stand-ins for what main does (dev/) */
+export function previewNative(p: Partial<AppuBotDesktopApi>): void { Object.assign(fallback, p); }
 
 export function native(): AppuBotDesktopApi {
   // no window at all in unit tests (Node)

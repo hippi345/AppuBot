@@ -5,6 +5,7 @@
  * `&on=cloud` starts with the cloud computer on screen (its bots, through a second mock gateway, which sends threads
  * without their slash commands as a real computer sends a paired device); `&teamcloud=<state>` puts the team's shared
  * computer in that state (`suspended`, `on-hold`…; asleep by default); `&catalog=0` answers without a catalog;
+ * `&brain=<state>&wire=1`: the bots live in the cloud itself and answer as a gateway (with `onboarding=1`: its own first run);
  * `&signin=required`: the catalog asks for a sign-in before anything else (features/cloud/signInFirst.ts).
  * `&delete=1`: the account offers Delete account (the backend's switch on); deleting signs out after a moment.
  * Sign in, Subscribe, Change plan, Start now and Delete move the state along.
@@ -49,7 +50,7 @@ import { mockCredits, mockCreditsHistory } from './mockCredits';
 import type { MockGateway } from './MockGateway';
 
 type CloudHandlers = Pick<Handlers,
-  | 'cloudAccount.status' | 'cloudAccount.signIn' | 'cloudAccount.finishSignIn' | 'cloudAccount.signOut' | 'cloudAccount.deleteAccount' | 'cloudAccount.checkout'
+  | 'cloudAccount.status' | 'cloudAccount.signIn' | 'cloudAccount.finishSignIn' | 'cloudAccount.signOut' | 'cloudAccount.deleteAccount' | 'cloudAccount.setSponsored' | 'cloudAccount.checkout'
   | 'cloudAccount.addComputer' | 'cloudAccount.renameComputer'
   | 'cloudAccount.portal' | 'cloudAccount.accountPage' | 'cloudAccount.previewPlanChange' | 'cloudAccount.changePlan' | 'cloudAccount.cancelPlanChange'
   | 'cloudAccount.pair' | 'cloudAccount.devices' | 'cloudAccount.removeDevice' | 'cloudAccount.connection' | 'cloudAccount.desktopLink' | 'cloudAccount.start'
@@ -113,6 +114,8 @@ const signedInto = (): MockCloudState => {
   const s = q().get('signedinto') as MockCloudState | null;
   return s && s !== 'signed-out' && STATES.includes(s) ? s : 'no-plan';
 };
+
+export const mockWire = (): boolean => q().get('wire') === '1';
 
 /** `&on=cloud`: the cloud computer's bots on screen from the start */
 export const mockStartOnCloud = (): boolean => q().get('on') === 'cloud';
@@ -232,7 +235,7 @@ function computerFor(s: MockCloudState): CloudComputer | undefined {
 const BRAIN_STORAGE_GB: Partial<Record<CloudPlanId, number>> = { starter: 1, pro: 5, max: 10, ultra: 20 };
 function catalog(): CloudCatalog | undefined {
   if (q().get('catalog') === '0') return undefined;
-  return { ...CATALOG, ...(mockBrainState() ? { plans: CATALOG.plans.map((p) => ({ ...p, storageQuotaBytes: BRAIN_STORAGE_GB[p.id]! * 1024 ** 3 })) } : {}), asOf: Date.now(), trialDays: mockTrialDays(), trialPlans: ['starter', 'pro'], ...(q().get('signin') === 'required' ? { requireSignIn: true } : {}), ...(q().get('trialprice') !== '0' ? { trialPrice: { amount: 100, currency: 'USD', display: '$1', interval: 'once' as const, taxInclusive: false } } : {}) };
+  return { ...CATALOG, ...(mockBrainState() ? { freeCloud: { days: 7, credits: 1, aiCredits: 2 }, plans: CATALOG.plans.map((p) => ({ ...p, storageQuotaBytes: BRAIN_STORAGE_GB[p.id]! * 1024 ** 3 })) } : {}), asOf: Date.now(), trialDays: mockTrialDays(), trialPlans: ['starter', 'pro'], ...(q().get('signin') === 'required' ? { requireSignIn: true } : {}), ...(q().get('trialprice') !== '0' ? { trialPrice: { amount: 100, currency: 'USD', display: '$1', interval: 'once' as const, taxInclusive: false } } : {}) };
 }
 /** the trial a first plan starts with in the mock, as the backend has it: 3 days for $1; `&trial=0` none, `&trial=on` the plan shown is on it; `&trialprice=0` its days are free */
 const mockTrialDays = (): number => (q().get('trial') === '0' ? 0 : 3);
@@ -246,11 +249,14 @@ export function mockCloudView(state: MockCloudState): CloudAccountView {
   const servers = serversDb();
   const listed = computers || servers ? [...(computers ?? []).map(mockComputerView), ...(servers ?? []).map(mockServerView)] : null;
   return {
-    ...base, account: { ...base.account!, ...(invites.length ? { invites } : {}), teams: teams.map((t) => summary(t.team)) }, ...(teams.length ? { teams } : {}),
+    // the new cloud's free week (`&brain=` any state but `pro`) has no plan
+    ...base, account: { ...base.account!, ...(mockWire() && mockBrainState() && mockBrainState() !== 'pro' ? { subscription: undefined } : {}), ...(invites.length ? { invites } : {}), teams: teams.map((t) => summary(t.team)) }, ...(teams.length ? { teams } : {}),
     ...(workspaceOf(state) ? { workspace: workspaceOf(state)!.team } : {}),
     ...(listed ? { computers: listed } : {}),
     ...(servers ? { servers: { slots: serverSlots(), used: servers.length } } : {}),
     ...(mockBrainState() ? { brain: true } : {}),
+    // `&wire=1`: the new cloud, its bots in the account itself with no computer behind them
+    ...(mockBrainState() && mockWire() ? { brainWire: true, computer: { state: 'none' as const, noticeSeq: 0 } } : {}),
   };
 }
 
@@ -626,6 +632,7 @@ export function createCloudHandlers(g: MockGateway): CloudHandlers {
     'cloudAccount.finishSignIn': () => { state = signedInto(); view = mockCloudView(state); return view; },
     'cloudAccount.signOut': () => { move('signed-out'); return { ok: true as const }; },
     'cloudAccount.deleteAccount': async () => { await new Promise((r) => setTimeout(r, 900)); move('signed-out'); return { ok: true as const }; },
+    'cloudAccount.setSponsored': (p) => { view = { ...view, sponsored: p.on ? 'on' : 'off' }; g.emit('cloudAccount.updated', view); return { ok: true as const }; },
     'cloudAccount.checkout': (p) => {
       // Work plans aren't sold any more: the backend refuses their checkout (apps/cloud `workNotSold`)
       if (workPlan(p.plan)) throw new GatewayError('conflict', 'Work plans aren’t sold any more. Pro takes 2 people and Ultra 5; for more, write to sarthak@appubot.com.');

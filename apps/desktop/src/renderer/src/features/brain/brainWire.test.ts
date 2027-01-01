@@ -36,6 +36,17 @@ describe('a file sent to the cloud from the desktop', () => {
     expect(r.sent).toEqual([`acc_1 f_1 ${PACK_FROM + 1} image/webp`]);
   });
 
+  it('one the cloud refuses fails with its own code and words', async () => {
+    const t: BrainWireTransport = { base: 'brain', deviceId: () => 'd', socketUrl: async () => 'ws://x', fetch: (async () => Response.json({ error: { code: 'too_large', message: 'That file is too large.' } }, { status: 413 })) as unknown as typeof fetch };
+    await expect(brainWireClient(t).upload!(new Blob(['x']), 'a.bin')).rejects.toMatchObject({ code: 'too_large', message: 'That file is too large.' });
+  });
+
+  it('a bot goes up as one, which the plan’s file limit isn’t for', async () => {
+    const r = rig();
+    await r.client.upload!(new Blob([new Uint8Array(8)], { type: 'application/zip' }), 'ada.appubot-bot.zip', { bundle: true });
+    expect(r.up).toMatchObject([{ path: '/api/files?bundle=1', name: 'ada.appubot-bot.zip' }]);
+  });
+
   it('anything else goes up as it is', async () => {
     const r = rig();
     await r.client.upload!(new Blob([new Uint8Array(PACK_FROM * 4)], { type: 'application/pdf' }), 'a.pdf');

@@ -3,7 +3,7 @@ import { AnimatePresence, motion } from 'motion/react';
 import { cloudCacheKey, trialDaysOf, trialPriceOf } from '@appubot/chat-core';
 import { call } from '../../lib/actions';
 import { activeComputer, localGateway } from '../../lib/gateway';
-import { machineParams, t, useT } from '../../lib/i18n';
+import { t, useT } from '../../lib/i18n';
 import { COMPUTER_USE } from '../../lib/platform';
 import { getState, setState } from '../../lib/store';
 import { signInToCloud, useCloud } from '../cloud/cloudAccount';
@@ -24,10 +24,11 @@ import { PairStep } from './PairStep';
 import { PermissionsStep } from './PermissionsStep';
 import { PlansStep, type PlanPick } from './PlansStep';
 import { cloudOffered, cloudStage, knownStep, pathOf, stepsFor, type OnboardingStep } from './setupFlow';
+import { STEP_KEY } from './setupStep';
 import { TourStep } from './TourStep';
 import { StepContext } from './ui';
 import { Welcome } from './Welcome';
-import { cheapestMonthly, cloudPriceLine, promiseLine } from './offer';
+import { cheapestMonthly, cloudPriceLine } from './offer';
 import { EASE_OUT } from '../../lib/motion';
 
 export type { OnboardingStep };
@@ -35,12 +36,7 @@ export type { OnboardingStep };
 /** every step in one order, for which way a move slides */
 const ORDER: readonly OnboardingStep[] = ['welcome', 'tour', 'demo', 'heard', 'computer', 'plans', 'cloud', 'agents', 'permissions', 'pair', 'follow', 'done'];
 
-/**
- * Where setup was: granting Screen Recording makes macOS offer to reopen AppuBot, and a checkout in the browser may
- * outlast a quit; setup carries on from the same step. Cleared when setup finishes. `?step=` picks one in a preview
- * (the renderer mock: `?onboarding=1&step=computer`, with `&cloud=<state>` for the account).
- */
-const STEP_KEY = 'appubot:onboardingStep';
+/** `?step=` picks one in a preview (the renderer mock: `?onboarding=1&step=computer`, with `&cloud=<state>` for the account). */
 const PREVIEW_STEP = (import.meta.env.DEV || import.meta.env.VITE_APPUBOT_MOCK === '1') && typeof location !== 'undefined' ? new URLSearchParams(location.search).get('step') : null;
 /** a preview of the cloud path's waiting screen as if a plan had just been picked (`&picked=1`) */
 const PREVIEW_PICK: PlanPick | null = PREVIEW_STEP && typeof location !== 'undefined' && new URLSearchParams(location.search).get('picked') ? { plan: 'pro', interval: 'monthly' } : null;
@@ -58,15 +54,18 @@ const SLIDE = {
 };
 
 /**
- * First-run setup, one step at a time. What AppuBot does first, before anything is asked: the welcome (what is free
- * and what is paid, the bots to play with), three slides and a demo bot. Then where the bots work (`ComputerStep`):
+ * First-run setup, one step at a time. What AppuBot does first, before anything is asked: the welcome (the tagline
+ * and the bots to play with), three slides and a demo bot. Then where the bots work (`ComputerStep`):
  * a cloud computer (the plans, the browser's sign-in and checkout, the computer being made, then the app opens on it)
  * or this computer, free (the AI its bots run on, permissions, a phone, X, done). Back on every step, the stage dots
  * at the top, the main action in the same place at the bottom. Finishing on this computer saves `onboarded`, which
  * makes its first bot greet; finishing on the cloud computer puts it on screen (its own first bot greets there:
  * App.tsx) and marks this one set up too, so it is ready whenever it is picked.
  */
-export function Onboarding() {
+export function Onboarding({ onBegun }: {
+  /** past the welcome */
+  onBegun?: () => void;
+}) {
   useT();
   const view = useCloud((s) => s.view);
   const supported = useCloud((s) => s.supported);
@@ -84,6 +83,7 @@ export function Onboarding() {
   // a new install starts on this version's notes: only later updates are announced
   useEffect(markWhatsNewSeen, []);
   useEffect(() => { try { localStorage.setItem(STEP_KEY, step); } catch { /* no storage */ } }, [step]);
+  useEffect(() => { if (step !== 'welcome') onBegun?.(); }, [step, onBegun]);
 
   const goTo = (to: OnboardingStep) => {
     const forward = ORDER.indexOf(to) >= ORDER.indexOf(step);
@@ -144,7 +144,7 @@ export function Onboarding() {
           key={step} custom={dir} variants={SLIDE} initial="enter" animate="center" exit="exit"
           className="flex min-h-0 flex-1 flex-col"
         >
-          {step === 'welcome' ? <Welcome offer={promiseLine(machineParams().machine, cheapest, offer)} onNext={next} onSignIn={view?.signedIn ? undefined : signIn} /> : null}
+          {step === 'welcome' ? <Welcome onNext={next} onSignIn={view?.signedIn ? undefined : signIn} /> : null}
           {step === 'tour' ? <TourStep onNext={next} onSkip={skip} onBack={back} /> : null}
           {step === 'demo' ? <DemoStep onNext={next} onBack={back} /> : null}
           {step === 'heard' ? <HeardStep onNext={next} onSkip={skip} onBack={back} /> : null}

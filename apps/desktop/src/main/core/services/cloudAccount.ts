@@ -525,6 +525,9 @@ export class CloudAccountService {
     return this.view;
   }
 
+  /** The person's bots live in the cloud itself: their own, or a shared plan's or team's. */
+  botsInCloud(): boolean { return this.brainOwn() || (!this.ctx.deps.cloud && !!this.view.signedIn && !!this.view.teams?.some((x) => x.brain)); }
+
   /** The account's own cloud is its brain, reached as a gateway, with no computer of its own: its computer is the one on demand. */
   private brainOwn(): boolean {
     return !this.ctx.deps.cloud && this.view.signedIn && this.view.brain === true && this.view.brainWire === true && !hasComputer(this.view);
@@ -595,7 +598,7 @@ export class CloudAccountService {
     }
     void this.wire.check(!this.wire.asked).then((known) => {
       if (!this.view.signedIn || this.view.brain !== true) return;
-      const next = known === true ? true : undefined;
+      const next = known === true || this.wire.ended ? true : undefined;
       if (this.view.brainWire !== next) this.publish({ brainWire: next });
     });
   }
@@ -639,7 +642,7 @@ export class CloudAccountService {
   async status(refresh = false): Promise<CloudAccountView> {
     this.notCloud();
     // signed out: the plans still show (the catalog is public), read at most hourly
-    if (!this.account) return this.publish(await this.catalogIfStale());
+    if (!this.account) return this.publish(await this.catalogIfStale(refresh && !this.view.catalog));
     // the first ask of a launch gets the last run's view at once; the read it starts lands as `cloudAccount.updated`
     if (this.restored && !refresh) {
       void this.readIfOlder(VIEW_FRESH_MS).catch(() => undefined);
@@ -710,9 +713,9 @@ export class CloudAccountService {
     return p;
   }
 
-  /** the catalog when the last one is over CATALOG_EVERY_MS old (one read at a time; a failure waits 5 minutes) */
-  private catalogIfStale(): Promise<Partial<CloudAccountView>> {
-    if (Date.now() - this.catalogAt <= CATALOG_EVERY_MS) return Promise.resolve({});
+  /** the catalog when the last one is over CATALOG_EVERY_MS old (one read at a time; a failure waits 5 minutes, unless asked `now`) */
+  private catalogIfStale(now = false): Promise<Partial<CloudAccountView>> {
+    if (!now && Date.now() - this.catalogAt <= CATALOG_EVERY_MS) return Promise.resolve({});
     // a failed catalog read is tried again with a read 5 minutes on, not with every one
     this.catalogAt = Date.now() - CATALOG_EVERY_MS + 5 * 60_000;
     return this.catalogReading ??= this.api.catalog()
@@ -731,7 +734,7 @@ export class CloudAccountService {
       const { account, computer } = o;
       const teams = this.takeTeams(account.teams?.map((t) => t.id) ?? [], o.teams, o.failedTeams ?? []);
       const computers = this.takeComputers(o.computers, !!o.servers);
-      const next: Partial<CloudAccountView> = { account, computer, teams, computers, servers: o.servers, workspace: o.workspace, brain: o.brain === true ? true : undefined, error: undefined, readAt: Date.now() };
+      const next: Partial<CloudAccountView> = { account, computer, teams, computers, servers: o.servers, workspace: o.workspace, brain: o.brain === true ? true : undefined, brainHeld: o.brainHeld === true ? true : undefined, error: undefined, readAt: Date.now() };
       Object.assign(next, await this.catalogIfStale());
       if (this.account?.email !== account.email) this.save({ ...this.account, email: account.email });
       this.failures = 0;
@@ -863,6 +866,9 @@ export class CloudAccountService {
     this.forget();
     return { ok: true };
   }
+
+  /** Sponsored cards on or off for the account: they show only in the web app. */
+  async setSponsored(on: boolean): Promise<{ ok: true }> { this.signedIn(); return this.call(() => this.api.setSponsored(on)); }
 
   /** the backend answered 401: the session is gone (expired, revoked) */
   private sessionRefused(): void {

@@ -1,5 +1,6 @@
 /**
- * The bots' list: inside the page's card, which starts where the left bar ends on every page.
+ * The row of tabs over the page, and the bots' list: inside the page's card, which starts where the left bar ends on
+ * every page.
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -9,6 +10,33 @@ const read = (f: string) => readFileSync(join(__dirname, f), 'utf8');
 const row = read('tabRow.css');
 const block = (selector: string) => row.slice(row.indexOf(`${selector} {`)).split('}')[0]!.split('{')[1]!;
 const CARD = "html:not([data-theme='messages']) .app-tabbed";
+
+describe('the row of tabs', () => {
+  it('is as high as the rail is wide, and as the strip the window buttons are centred in', () => {
+    const high = Number(/height: (\d+)px;/.exec(block('.tab-row'))![1]);
+    expect(read('../../lib/store.ts')).toContain(`export const RAIL_WIDTH = ${high};`);
+    expect(read('../../../../main/electron/window.ts')).toContain(`const TOP_STRIP = ${high};`);
+    expect(read('../../web/start.js')).toContain(`inset: 0 0 auto; height: ${high}px; -webkit-app-region: drag;`);
+  });
+});
+
+describe('the logo in a Mac window', () => {
+  it('heads the rail in a button\'s place under the traffic lights, and is in the corner in full screen', () => {
+    const mac = "html[data-platform='darwin']:not([data-fullscreen])";
+    const px = (css: string, name: string) => Number(new RegExp(`${name}: (\\d+)px`).exec(css)![1]);
+    const logo = block(`${mac} .tab-row-logo`);
+    const high = px(block('.tab-row'), 'height'), top = px(logo, 'inset-block'), size = px(logo, 'height');
+    const rail = read('Rail.tsx');
+    // the rail starts under the row, 8px (pt-2) before its first button; its buttons are 36px, 6px apart
+    expect(rail).toMatch(/className="rail-edge [^"]* pt-2 /);
+    expect(rail).toContain('grid size-[36px]');
+    expect([top - high, size]).toEqual([8, 36]);
+    expect(high + px(block(`${mac} .app-tabbed .rail-edge`), 'padding-top')).toBe(top + size + 6);
+    expect(block(`${mac} .tab-row-start[data-folded]`)).toContain('padding-left: var(--page-lights-end);');
+    expect(block('.tab-row-logo')).toContain('inset-block: 0; left: 0;');
+    expect(row.match(/^.*data-platform='darwin'.*\{/gm)!.every((x) => x.startsWith(mac))).toBe(true);
+  });
+});
 
 describe('the list in the page\'s card', () => {
   it('is on the page\'s colour, in the page\'s own edge and corners', () => {

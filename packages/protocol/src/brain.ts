@@ -126,6 +126,8 @@ export const BrainStatusSchema = z.object({
   usage: BrainUsageSchema.nullable(),
   /** the last saved home, if any: what the Files view shows */
   home: z.object({ version: z.number().int(), savedAt: z.number().int(), bytes: z.number().int() }).nullable(),
+  /** the free week is over and what the bots keep is still there, to take back to a computer: deleted soon after this */
+  keptUntil: z.number().int().optional(),
 });
 export type BrainStatus = z.infer<typeof BrainStatusSchema>;
 
@@ -235,8 +237,10 @@ export const BrainNoticeSchema = z.object({
   taskId: Id.optional(),
   daysLeft: z.number().int().optional(),
   limit: z.enum(['messages', 'ai', 'storage', 'computer', 'brain_storage', 'credits']).optional(),
-  /** `limit: 'credits'`: how many Usage Credits are left (0: none) */
+  /** `limit: 'credits'`: how many Usage Credits are left (0: none). `limit: 'computer'`: 0 where a computer had none left to run on, absent where as many as the plan allows are on */
   creditsLeft: z.number().nonnegative().optional(),
+  /** `limit: 'computer'` on Free: the day's free computers are used up for everyone */
+  day: z.literal(true).optional(),
   plan: PlanId.optional(),
 }).refine((n) => !(n.code === 'needs_you' || n.code === 'task_ended' || n.code === 'reply') || !!n.chatId, { message: 'chatId: required for this notice', path: ['chatId'] })
   .refine((n) => n.code !== 'plan_reconnect' || !!n.plan, { message: 'plan: required for this notice', path: ['plan'] });

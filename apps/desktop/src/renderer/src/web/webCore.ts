@@ -15,11 +15,13 @@ import {
   type CloudAccountView, type CloudComputer, type CloudConnection, type CloudDevice, type CloudOverview, type CloudServerConnection, type CloudSupportIdentity, type CloudTeamView, type CloudWorkspace, type CloudWorkspaceView,
   type EventName, type FileAttachment, type MethodName, type MethodParams, type MethodResult, type Settings, type Snapshot,
 } from '@appubot/protocol';
-import { computerOfSlot, computerSlot, extraComputers, hasComputer, onBrain, ownServers, serverOfSlot, serverSlot, teamOfSlot, owesPayment } from '@appubot/chat-core';
+import { cloudFilesDir, computerOfSlot, computerSlot, extraComputers, hasComputer, onBrain, ownServers, serverOfSlot, serverSlot, teamOfSlot, owesPayment } from '@appubot/chat-core';
 import { GatewayError, cloudGateway, type CallOptions, type ConnectionState, type GatewayLike } from '../lib/gateway';
 import { browserTitle, readBrowser } from './browserInfo';
 import { kvGet, kvSet } from './webNative';
-import { copyKey, forgetKept, hidePage, keepStart, lastSlot, readAhead, readKeptCopy } from './kept';
+import { copyKey, dropCopies, forgetKept, hidePage, keepStart, lastSlot, readAhead, readKeptCopy } from './kept';
+import { KeptFiles } from './keptFiles';
+import { setWebKeep } from '../lib/webKeep';
 import { PERSON_KEY, clearStorage, pagePerson, storageIsMine } from './ownStorage';
 import { isBrainWireClient, setWebBrainTransport, webTransport, webWireAnswers } from '../features/brain/brainWire';
 import { loadCredits } from '../features/brain/credits';
@@ -52,6 +54,8 @@ const PAYING_MS = 3 * 60_000;
 const PAYING_EVERY_MS = 5_000;
 /** a checkout opened longer ago than this is waited for no more */
 const PAYING_FOR_MS = 60 * 60_000;
+/** the account gave no reason of its own: it couldn't be reached, or said something this page can't read */
+const NO_ANSWER = new Set<string>(['network', 'bad_answer']);
 const SETTINGS_KEY = 'appubot:web:settings';
 const DEVICE_KEY = 'appubot:web:deviceId';
 const SIGN_IN_AT_KEY = 'appubot:web:signInAt';
@@ -163,6 +167,8 @@ export class WebCore implements GatewayLike {
   /** the view is the one kept from the last visit: nothing has been read yet */
   private kept = false;
   private catalogRead = false;
+  /** the pages and pictures of the person's chats kept here */
+  private files: KeptFiles;
 
   constructor(private origin = location.origin) {
     const c = webCryptoChannelCipher();
@@ -175,6 +181,8 @@ export class WebCore implements GatewayLike {
     // (the cookie is the session: webFetch drops the bearer this placeholder makes)
     const brain = new BrainClient({ baseUrl: `${origin}${WEB_BASE}`, token: () => 'cookie', fetch: webFetch() });
     setWebBrainStatusSource(() => brain.status());
+    this.files = new KeptFiles((dark) => `${origin}${WEB_BASE}/v1/brain/gw/pages/frame?theme=${dark ? 'dark' : 'light'}`);
+    setWebKeep(this.files);
     this.plans = new PlansClient({ baseUrl: `${origin}${WEB_BASE}`, token: () => 'cookie', fetch: webFetch() });
   }
 
@@ -285,6 +293,7 @@ export class WebCore implements GatewayLike {
   private toSignIn(): void {
     if (this.signedOut) return;
     this.signedOut = true;
+    this.files.account = null;
     this.unfollow();
     closeBrainEarly();
     void forgetKept();
@@ -298,6 +307,7 @@ export class WebCore implements GatewayLike {
   }
 
   private async loadPairings(accountId: string): Promise<void> {
+    if (!this.signedOut) this.files.account = accountId;
     if (this.pairingsOf === accountId) return;
     this.pairings = (await kvGet<Record<string, Pairing>>(`pairings:${accountId}`).catch(() => undefined)) ?? {};
     this.pairingsOf = accountId;
@@ -321,6 +331,18 @@ export class WebCore implements GatewayLike {
     if (!gone.length) return;
     for (const k of gone) delete this.pairings[k];
     await this.savePairings();
+  }
+
+  /** What is kept here of a shared plan's, a team's or another computer's cloud goes once the account no longer lists it. */
+  private async dropGoneClouds(): Promise<void> {
+    const { account, teams, computers } = this.view;
+    if (!account || !teams) return;
+    const slots = ['', ...teams.map((t) => t.team.id), ...(computers ?? []).map((c) => this.slotOf(c))];
+    // computers the account said nothing of are left alone
+    const unread = (slot: string): boolean => !computers && !teamOfSlot(slot);
+    await dropCopies(account.id, (slot) => slots.includes(slot) || unread(slot));
+    const dirs = new Set(slots.map((s) => cloudFilesDir(s)));
+    await this.files.only((dir) => dirs.has(dir) || (!computers && !dir.startsWith('team-')));
   }
 
   private publish(next: Partial<CloudAccountView>): CloudAccountView {
@@ -365,10 +387,11 @@ export class WebCore implements GatewayLike {
         this.kept = false;
         const view = this.publish({
           account: o.account, computer: o.computer, teams: this.takeTeams(o), computers: this.takeComputers(o.computers), servers: o.servers, workspace: o.workspace,
-          brain: brain ? true : undefined, brainWire: wire === true ? true : undefined, error: undefined, readAt: Date.now(),
+          brain: brain ? true : undefined, brainWire: wire === true ? true : undefined, sponsored: o.sponsored, error: undefined, readAt: Date.now(),
         });
         void this.dropGoneServers();
         if (first) void forgetKept(o.account.id);
+        void this.dropGoneClouds();
         void keepStart(o.account.id, view);
         void catalog.then((c) => { if (c && !this.signedOut) void keepStart(o.account.id, this.publish({ catalog: c })); });
         // another plan: what the brain allows and the credits are other ones too
@@ -431,7 +454,7 @@ export class WebCore implements GatewayLike {
     } catch (e) {
       // a plan's refusal keeps its code: `plan_required` opens the plans (features/billing/Locked.tsx)
       if (e instanceof PlansApiError) throw new GatewayError(e.code === 'unauthorized' ? 'signed_out' : e.code, e.message);
-      if (e instanceof CloudApiError) throw new GatewayError(e.code === 'unauthorized' ? 'signed_out' : e.code === 'not_ready' ? e.code : 'cloud_error', e.message);
+      if (e instanceof CloudApiError) throw new GatewayError(e.code === 'unauthorized' ? 'signed_out' : e.code === 'not_ready' ? e.code : NO_ANSWER.has(e.code) ? 'cloud_unreachable' : 'cloud_error', e.message);
       throw e;
     }
   }
@@ -483,7 +506,7 @@ export class WebCore implements GatewayLike {
         body: JSON.stringify({ code: p.code, device: { id: deviceId, name: this.device().name, platform: 'web', appVersion: import.meta.env.VITE_APPUBOT_VERSION ?? '' } }),
       });
       const body = (await r.json().catch(() => ({}))) as { token?: string; deviceId?: string; hostName?: string; role?: string; error?: string };
-      if (!r.ok || !body.token || !body.deviceId) throw new GatewayError(r.status === 409 ? 'device_limit' : 'pair_failed', body.error || `The computer answered ${r.status}.`);
+      if (!r.ok || !body.token || !body.deviceId) throw new GatewayError(r.status === 409 ? 'device_limit' : 'pair_failed', body.error || 'The computer isn’t answering right now. Try again in a moment.');
       res = { token: body.token, deviceId: body.deviceId, ...(body.hostName ? { hostName: body.hostName } : {}), ...(body.role ? { role: body.role } : {}) };
     } catch (e) {
       if (e instanceof GatewayError) throw e;
@@ -517,7 +540,7 @@ export class WebCore implements GatewayLike {
           body: JSON.stringify({ grant: g.grant, device: { id: identity, name: this.device().name, platform: 'web', appVersion: import.meta.env.VITE_APPUBOT_VERSION ?? '' } }),
         });
         res = (await r.json().catch(() => ({}))) as typeof res;
-        if (!r.ok || !res.token || !res.deviceId) throw new GatewayError('pair_failed', res.error || `The server answered ${r.status}.`);
+        if (!r.ok || !res.token || !res.deviceId) throw new GatewayError('pair_failed', res.error || 'The server isn’t answering right now. Try again in a moment.');
         break;
       } catch (e) {
         if (e instanceof GatewayError && e.code === 'pair_failed') throw e;
@@ -581,6 +604,13 @@ export class WebCore implements GatewayLike {
     'cloudAccount.signIn': () => { location.assign(signInUrl()); return { url: `${this.origin}${signInUrl()}`, state: '' }; },
     'cloudAccount.signOut': () => this.signOut(),
     'cloudAccount.deleteAccount': async () => { await this.act(() => this.api.deleteAccount()); return this.signOut(); },
+    'cloudAccount.setSponsored': async (p) => {
+      const r = await this.act(() => this.api.setSponsored(p.on));
+      // a read under way may have been answered before the change: what it says is put right
+      await this.reading;
+      this.publish({ sponsored: p.on ? 'on' : 'off' });
+      return r;
+    },
     'cloudAccount.checkout': (p) => this.buy(() => this.api.checkout(p)),
     'cloudAccount.addComputer': (p) => this.buy(() => this.api.addComputer(p)),
     'cloudAccount.renameComputer': (p) => this.act(() => this.api.renameComputer(p.computer, p.name), true),
@@ -600,7 +630,13 @@ export class WebCore implements GatewayLike {
     },
     'cloudAccount.connection': (p) => this.connection(p.computer ? computerSlot(p.computer) : p.team),
     'cloudAccount.cacheGet': (p) => readKeptCopy(this.cacheKey(p.computer ? this.slotOfId(p.computer) : p.team)),
-    'cloudAccount.cacheSet': async (p) => { if (this.signedOut || leaving) return { ok: true as const }; await kvSet(this.cacheKey(p.computer ? this.slotOfId(p.computer) : p.team), p.data ? { data: p.data, savedAt: Date.now() } : undefined).catch(() => undefined); return { ok: true as const }; },
+    'cloudAccount.cacheSet': async (p) => {
+      if (this.signedOut || leaving) return { ok: true as const };
+      const slot = p.computer ? this.slotOfId(p.computer) : p.team;
+      await kvSet(this.cacheKey(slot), p.data ? { data: p.data, savedAt: Date.now() } : undefined).catch(() => undefined);
+      await this.files.follow(cloudFilesDir(slot), p.data ?? '');
+      return { ok: true as const };
+    },
     'cloudAccount.pageGet': async () => null,
     'cloudAccount.desktopLink': (p) => (!p.computer && this.onDemand(p.team)
       ? this.act(() => sandboxDesktopLink({

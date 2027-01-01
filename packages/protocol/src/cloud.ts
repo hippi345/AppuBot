@@ -928,6 +928,10 @@ export const CloudOverviewSchema = z.object({
   workspace: z.lazy(() => CloudTeamSchema).optional().catch(undefined),
   /** the cloud brain is on for this account (protocol `brain.ts`): only then do apps call `/v1/brain`. Absent: off */
   brain: z.boolean().optional().catch(undefined),
+  /** the account has the cloud brain, and its plan (on hold, or over while its data is kept) has stopped it: no `brain` then. Absent: not, or a backend from before it */
+  brainHeld: z.boolean().optional().catch(undefined),
+  /** the web app's sponsored cards: on for this account, or turned off by the person (`POST /v1/account/sponsored`). Absent: it gets none (on a plan, or nobody does) */
+  sponsored: z.enum(['on', 'off']).optional().catch(undefined),
 });
 export type CloudOverview = z.infer<typeof CloudOverviewSchema>;
 
@@ -1165,11 +1169,15 @@ export const CloudAccountViewSchema = z.object({
   workspace: CloudTeamSchema.optional().catch(undefined),
   /** the cloud brain is on for this account (`CloudOverview.brain`, as last read): the window then talks to it (`brain.*`) */
   brain: z.boolean().optional().catch(undefined),
+  /** the cloud brain is the account's, stopped by its plan (`CloudOverview.brainHeld`, as last read) */
+  brainHeld: z.boolean().optional().catch(undefined),
   /**
    * The brain answers the computer's own protocol for this account (its gateway at `/v1/brain/gw` said so): the window
    * reaches it with the gateway client it uses for a computer, in place of `brain.*`. Absent: not (yet).
    */
   brainWire: z.boolean().optional().catch(undefined),
+  /** the web app's sponsored cards (`CloudOverview.sponsored`, as last read); only the web app says it */
+  sponsored: z.enum(['on', 'off']).optional().catch(undefined),
 });
 export type CloudAccountView = z.infer<typeof CloudAccountViewSchema>;
 export type CloudTeamView = NonNullable<CloudAccountView['teams']>[number];
@@ -1229,6 +1237,8 @@ export const CloudGatewayMethods = {
   'cloudAccount.signOut': { params: z.object({}), result: ok },
   /** the account deleted for good (`POST /v1/account/delete`), then signed out here; only where the account says `canDelete` */
   'cloudAccount.deleteAccount': { params: z.object({}), result: ok },
+  /** sponsored cards under the web app's answers, on or off for the account (`POST /v1/account/sponsored`) */
+  'cloudAccount.setSponsored': { params: z.object({ on: z.boolean() }), result: ok },
   /** a Dodo checkout link for a plan (a Work plan with its `members`), opened in the browser */
   'cloudAccount.checkout': { params: CloudCheckoutRequestSchema, result: CloudCheckoutResponseSchema },
   /**

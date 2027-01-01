@@ -61,6 +61,9 @@ export function creditsRenewal(c: Credits, now = Date.now()): string | undefined
   return t(c.month.next === null ? 'credits.ends' : 'credits.renews', { date: shortDate(c.month.endsAt, now) });
 }
 
+/** Whether the credits someone had are used up. A new account on Free has had none yet: they come as its week begins, with its first chat. */
+export const creditsSpent = (c: Credits | null | undefined): boolean => c?.level === 'empty' && (!!c.month || c.restricted.length > 0);
+
 /** The prompt once nothing is left: a paid plan says when more come, Free (and an ending plan) don't. */
 export function creditsOutText(c: Credits, now = Date.now()): { title: string; detail?: string } {
   const more = c.month && c.month.next !== null ? t('credits.moreOn', { date: shortDate(c.month.endsAt, now) }) : undefined;
@@ -70,7 +73,7 @@ export function creditsOutText(c: Credits, now = Date.now()): { title: string; d
 /** What a line says: what used them (or what they were), the bot it was for, and a computer's size and time. */
 export function creditEntryText(e: CreditEntry): { title: string; bot?: string; detail?: string } {
   if (e.type !== 'use') return { title: t(`credits.entry.${e.type}`) };
-  const title = e.kind === 'computer' ? t('brain.meter.computer') : e.model ? `${e.kind === 'claude' ? 'Claude ' : ''}${modelDisplayName(e.model)}` : e.kind === 'claude' ? 'Claude' : t('credits.entry.use');
+  const title = e.kind === 'computer' ? t('brain.meter.computer') : e.kind === 'tool' ? t('credits.entry.tool') : e.model ? `${e.kind === 'claude' ? 'Claude ' : ''}${modelDisplayName(e.model)}` : e.kind === 'claude' ? 'Claude' : t('credits.entry.use');
   const detail = [
     ...(e.computer ? [shapeShort(e.computer)] : []),
     ...(e.kind === 'computer' && e.until !== undefined && e.until > e.at ? [formatClockDuration(Math.max(1, Math.floor((e.until - e.at) / 60_000)) * 60_000)] : []),

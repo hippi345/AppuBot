@@ -29,7 +29,7 @@ import { macName } from '../../lib/macName';
 import { blobUrl, dropBlobUrl } from '../../lib/blobUrl';
 import { IS_WEB } from '../../lib/platform';
 import { dismissToast, getState, isSideView, pushToast, setState, setComputerOnScreen, ui, useStore, type AppState } from '../../lib/store';
-import type { CloudConnection, CloudServerConnection } from '@appubot/protocol';
+import type { BrainNotice, CloudConnection, CloudServerConnection } from '@appubot/protocol';
 import { busyKey, cloudCall, cloudConnection, loadCloud, pairCloud, useCloud } from './cloudAccount';
 import { canWork, cloudItself, cloudPhase } from './cloudView';
 import { forgetCommands } from '../chat/threadCommands';
@@ -38,11 +38,12 @@ import { cloudCacheKey, computerDisplayName, computerOfSlot, extraComputers, has
 import { MAC, dropRosters, followRoster, keepRoster, stopFollowing, useRosters } from './rosters';
 import { keepInMemory, restoreComputer, serializeComputer, type RestoredComputer } from './cloudCacheData';
 import { loadMacRemembered, readRemembered, type RememberedMap } from '../../lib/rememberedData';
+import { oneListOn } from './oneList';
 import { cloudWelcomedKeys, markCloudWelcomed } from './CloudWelcome';
 import { checkServer } from './serverCheck';
 import { dropSendsFor, failWaiting, hasPending, pumpOutbox, restoreSends, sendsFor, setOutboxLink, useOutbox } from '../../lib/outbox';
 import { BrainGateway, isBrainClient } from '../brain/brainGateway';
-import { brainOn } from '../brain/brainStore';
+import { brainOn, takeNotice } from '../brain/brainStore';
 import { brainTransport, brainWireClient, brainWireOn, isBrainWireClient } from '../brain/brainWire';
 import { withSandboxLive } from '../brain/sandboxLive';
 import { brainComputerView, computerOfBot, followSandbox, sandboxReady, useSandbox } from '../brain/brainSandbox';
@@ -281,7 +282,7 @@ class SaidAlready extends Error {}
 const madeFor = (team?: string): boolean => !!made && (made.info.team ?? undefined) === team;
 
 async function ensureClient(team?: string): Promise<GatewayLike> {
-  if (wireOn(team)) return made && madeFor(team) && isBrainWireClient(made.client) ? made.client : takeClient(team, wireInfo(team));
+  if (wireOn(team)) return made && madeFor(team) && (MOCK || isBrainWireClient(made.client)) ? made.client : takeClient(team, wireInfo(team));
   if (!team && brainOn()) return made && isBrainClient(made.client) ? made.client : takeClient(undefined, BRAIN_INFO);
   if (made && madeFor(team) && !isBrainClient(made.client) && !isBrainWireClient(made.client)) return made.client;
   const info = await connectionFor(team);
@@ -356,6 +357,7 @@ function takeClient(team: string | undefined, info: ClientInfo | BrainInfo | Wir
         setState((st) => ({ convo: Object.fromEntries(Object.entries(st.convo).map(([k, v]) => [k, v.loaded ? { ...v, loaded: false, loading: false } : v])) }));
       }
       applyEvent(event, payload);
+      if (!team && (event as string) === 'brain.notice') takeNotice(payload as BrainNotice);
       // messages waiting for the computer go now
       if (hello) pumpOutbox();
     }),
@@ -391,8 +393,12 @@ function takeClient(team: string | undefined, info: ClientInfo | BrainInfo | Wir
 /** what the window's client heard before it was on screen (it connected early): told to the window once it is */
 let untold: EarlyBrain | null = null;
 
+const MOCK = import.meta.env.VITE_APPUBOT_MOCK === '1';
+
 /** The brain's client, with its files as blobs the way a cloud computer's are (through its own fetch, never a URL with a session on it). */
 function wireClient(team?: string) {
+  // the dev mock's stand-in for it
+  if (MOCK && factory) return factory({ hostName: 'AppuBot Cloud', ...(team ? { team } : {}) } as ClientInfo) as never;
   const transport = brainTransport(team);
   // the bot browser on the account's computer on demand goes to that computer's own live socket (brain/sandboxLive.ts): a bot's is on its first
   const client = withSandboxLive(brainWireClient(transport, team ? { account: team } : {}), {
@@ -796,8 +802,10 @@ export async function switchComputer(to: ComputerId, team?: string): Promise<voi
 
 /** The first time a cloud is on screen here: what it is, so a fresh one doesn't read as the app reset (CloudWelcome.tsx). */
 function welcomeOnce(team: string | undefined, of: { teamName?: string; name?: string } = {}): void {
+  if (IS_WEB) return;
+  if (!team && !of.name && oneListOn(useCloud.getState().view)) return;
   const key = cloudCacheKey(team);
-  if (IS_WEB || cloudWelcomedKeys().includes(key)) return;
+  if (cloudWelcomedKeys().includes(key)) return;
   markCloudWelcomed(key);
   ui.openModal({ kind: 'cloud-welcome', ...of });
 }
@@ -868,6 +876,12 @@ async function switchToBrainWire(fromKey: string, from: ComputerId, team?: strin
   } else if (client.snapshot) {
     useCloudLink.setState({ ready: true });
     applyEvent('hello', client.snapshot as Snapshot);
+    // what it said when it connected, which was off screen: bots brought there since aren't in it, so it is asked again
+    if (!IS_WEB && client.state === 'connected') {
+      selfClosed = true;
+      client.close();
+      client.connect();
+    }
   }
 }
 
@@ -985,6 +999,12 @@ async function connected(client: GatewayLike, timeoutMs = CLOUD_READY_TIMEOUT_MS
 /** A watch connection's client (watchList.ts): only follows the computer's list; the dev mock's stand-in under VITE_APPUBOT_MOCK. */
 export function watchClient(info: ClientInfo): GatewayLike {
   return factory ? factory(info) : makeClient(info, { watch: true });
+}
+
+/** The same for a cloud whose bots run in the cloud itself: its own connection, which asks nothing. */
+export function watchBrainClient(team?: string): GatewayLike {
+  if (MOCK && factory) return factory({ hostName: 'AppuBot Cloud', ...(team ? { team } : {}) } as ClientInfo);
+  return brainWireClient(brainTransport(team), team ? { account: team } : {});
 }
 
 /** The computer whose own connection is open, on screen or not (its key): a watch connection to it would be a second one. */

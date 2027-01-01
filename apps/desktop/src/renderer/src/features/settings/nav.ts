@@ -1,4 +1,4 @@
-import { ChartArea, CreditCard, type LucideIcon } from '../../components/ui/icons';
+import { Gauge, CreditCard, type LucideIcon } from '../../components/ui/icons';
 import {
   SettingsAbout, SettingsAccount, SettingsAppearance, SettingsBots, SettingsComputerUse, SettingsConnections, SettingsData, SettingsDevices, SettingsGeneral, SettingsNotifications, SettingsVoice,
 } from './settingsIcons';
@@ -8,6 +8,8 @@ import { COMPUTER_USE, IS_WEB, MAC_WINDOW } from '../../lib/platform';
 import { en, onLocaleChange } from '@appubot/chat-core';
 import { machineParams, t } from '../../lib/i18n';
 import { aboutYouHere } from './aboutYouHere';
+import { SPONSORED_PAGE } from '../chat/sponsoredPage';
+import { sponsoredSwitchHere } from '../chat/sponsoredSwitch';
 
 /*
  * Settings taxonomy shared by the sidebar nav, the page header and the settings search.
@@ -56,7 +58,7 @@ const PAGE_HOLDS: Partial<Record<SettingsPageId, readonly SettingsPart['id'][]>>
 };
 
 const ICONS: Record<SettingsPageId, LucideIcon> = {
-  general: SettingsGeneral, usage: ChartArea, billing: CreditCard, appearance: SettingsAppearance, account: SettingsAccount, notifications: SettingsNotifications, bots: SettingsBots,
+  general: SettingsGeneral, usage: Gauge, billing: CreditCard, appearance: SettingsAppearance, account: SettingsAccount, notifications: SettingsNotifications, bots: SettingsBots,
   computer: SettingsComputerUse, voice: SettingsVoice, workDevices: SettingsDevices, connections: SettingsConnections, data: SettingsData, about: SettingsAbout,
 };
 
@@ -352,6 +354,7 @@ export const SETTINGS_SEARCH_ENTRIES: SettingsSearchEntry[] = [
   entry('appearance', soundsTitle, 'prefs.kw.sounds'),
   entry('appearance', shapeTitle, 'prefs.kw.shape'),
   entry('general', key('general.language.title'), 'prefs.kw.language'),
+  ...(SPONSORED_PAGE ? [Object.assign(entry('general', key('prefs.sponsored'), 'prefs.kw.sponsored'), { here: sponsoredSwitchHere })] : []),
   entry('general', keepAwakeTitle, 'prefs.kw.keepAwake'),
   entry('general', key('general.lid'), 'prefs.kw.lid'),
   entry('notifications', key('general.desktopNotifications'), 'prefs.kw.desktopNotifications'),

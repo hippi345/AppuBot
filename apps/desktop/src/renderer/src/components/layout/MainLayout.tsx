@@ -15,6 +15,7 @@ import { GroupView } from '../../features/groups/GroupView';
 import { SearchView } from '../../features/search/SearchView';
 import { TeachBanner } from '../../features/skills/TeachBanner';
 import { SupportWidget } from '../../features/support/SupportWidget';
+import { useBringOffer } from '../../features/bring/offer';
 import { useWhatsNewAutoOpen } from '../../features/whatsNew/WhatsNew';
 import { useAgentUpdateNotices } from '../../features/providers/agentUpdates';
 import { useAskNudge } from '../../features/bots/askNudge';
@@ -47,6 +48,8 @@ import { watchNarrow } from '../../lib/narrow';
 import { watchBackSwipe } from './backSwipe';
 import { useRosters } from '../../features/cloud/rosters';
 import { WORKFLOWS_KEY, loadWorkflows } from '../../features/workflows/workflowsClient';
+// what the last window was still deleting as it closed goes on from here, whichever page is open
+import '../../features/workflows/deletedWorkflows';
 import './narrow.css';
 
 /** the composer of the chat on screen: the last one in the window that can take the keys */
@@ -214,6 +217,7 @@ export function MainLayout() {
   useEffect(watchBackSwipe, []);
   useReadTracking();
   useChatInFront();
+  useBringOffer();
   useWhatsNewAutoOpen();
   useAgentUpdateNotices();
   useAskNudge();

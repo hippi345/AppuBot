@@ -1,6 +1,6 @@
 import { Fragment, useDeferredValue, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
-import { botThreads, offeredModels, shownPreview, stripMarkdown, type Bot, type MessageSearchHit, type Thread } from '@appubot/protocol';
-import { AppsAdd, ArrowLeft, AudioLines, ChartArea, Brain, CalendarClock, Check, ChevronRight, GraduationCap, LayoutDashboard, Library, Mail, Store, MessageCircle, MessageSquare, Monitor, Moon, MousePointerClick, Plus, QrCode, RefreshCw, Search, Settings, SlidersHorizontal, Sparkles, Sun, Users, Workflow, Zap, type LucideIcon } from '../ui/icons';
+import { offeredModels, ownThread, shownPreview, stripMarkdown, type Bot, type MessageSearchHit, type Thread } from '@appubot/protocol';
+import { AppsAdd, ArrowLeft, AudioLines, Gauge, Brain, CalendarClock, Check, ChevronRight, GraduationCap, LayoutDashboard, Library, Mail, Store, MessageCircle, MessageSquare, Monitor, Moon, MousePointerClick, Plus, QrCode, RefreshCw, Search, Settings, SlidersHorizontal, Sparkles, Sun, Users, Workflow, Zap, type LucideIcon } from '../ui/icons';
 import { canSearchMessages, openMessage, searchMessages } from '../../features/search/messageSearch';
 import { BotAvatar, Dialog, Icon, Kbd, cn } from '../ui';
 import { PanelTabs } from '../ui/PanelTabs';
@@ -8,7 +8,7 @@ import { openBot, openThread, updateBot } from '../../lib/actions';
 import { buildRoster, effortsFor, messageRawText, threadTitle, timeAgo } from '@appubot/chat-core';
 import { COMPUTER_USE, TEACH, shortcut } from '../../lib/platform';
 import { chordLabel, chordOf, commandLabel } from '../../lib/keys';
-import { getState, macSettingsOf, ui, useStore } from '../../lib/store';
+import { chatThreadFor, getState, macSettingsOf, ui, useStore } from '../../lib/store';
 import { setThreadEffort, setThreadModel } from '../../lib/choices';
 import { macCall, updateMacSettings } from '../../lib/thisMac';
 import { SETTINGS_PAGES } from '../../features/settings/nav';
@@ -21,8 +21,8 @@ import { currentVoiceRoute } from '../../features/voice/macVoice';
 import { cloudLacks } from '../../features/cloud/cloudView';
 import { noSandbox } from '../../features/cloud/useCloudLacks';
 import { openWhatsNew } from '../../features/whatsNew/WhatsNew';
-import { useComputers } from '../../features/cloud/ComputerMenu';
-import { listedComputers } from '../../features/cloud/computers';
+import { useListed } from '../../features/cloud/listed';
+import { listedBots } from '../../features/cloud/oneList';
 import { useRosters } from '../../features/cloud/rosters';
 import { openOnComputer } from '../../features/cloud/openOn';
 import { openPageHere, openSettingsHere } from '../../features/cloud/allComputers';
@@ -78,7 +78,7 @@ interface Page {
   rows: Row[];
 }
 
-/** the selected bot's threads listed without a query */
+/** the selected bot's earlier chats listed without a query (under their own filter: every one) */
 const RECENT_THREADS = 5;
 /** rows picked lately, listed without a query */
 const RECENT_PICKS = 5;
@@ -160,7 +160,7 @@ function actions(botId: string | null, sub: Record<PageId, Page | null>): Row[] 
     a('planning', CalendarClock, t('planning.title'), () => openPageHere('planning'), undefined, 'calendar schedule routines agenda week month'),
     a('workflows', Workflow, t('workflows.title'), () => openPageHere('workflows'), undefined, 'workflow automation steps runs approval schedule'),
     a('marketplace', Store, t('marketplace.title'), () => openPageHere('marketplace'), undefined, 'marketplace store bots skills add browse directory templates'),
-    a('usage', ChartArea, t('settings.page.usage'), () => openSettingsHere('usage'), undefined, 'limits plan tokens cost spend quota'),
+    a('usage', Gauge, t('settings.page.usage'), () => openSettingsHere('usage'), undefined, 'limits plan tokens cost spend quota'),
     ...(botId && voice ? [a('voice', AudioLines, t('nav.palette.action.voice'), () => startVoice(botId, s.selectedThreadId), undefined, 'voice speak call')] : []),
     ...(s.selectedThreadId || s.selectedGroupId ? [a('find', Search, t('nav.palette.action.find'), openFind, shortcut('F'), 'search')] : []),
     ...page('model', t('nav.palette.action.model'), 'agent llm'),
@@ -198,9 +198,14 @@ const preview = (t: Pick<Thread, 'lastMessagePreview'> | undefined): string => {
   return p ? stripMarkdown(p) : '';
 };
 
-/** The bot's latest chats, listed before anything is typed. */
-export function recentChats<T extends Thread>(threads: readonly T[], botId: string): T[] {
-  return botThreads(threads, botId).slice(0, RECENT_THREADS);
+/**
+ * The bots' earlier chats, the latest activity first: every chat but the one a bot opens on (that is the bot's own row),
+ * a group's or a workflow's (its room, its board).
+ */
+export function earlierChats<T extends Thread>(bots: Bot[], threads: T[]): T[] {
+  const own = new Set(bots.map((b) => chatThreadFor({ bots, threads }, b.id)));
+  return threads.filter((t) => !own.has(t.id) && ownThread(t))
+    .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
 }
 
 /** A thread's row: its bot named when `withBot` (a search across bots), else its latest message. */
@@ -240,10 +245,9 @@ function Palette({ onClose }: { onClose: () => void }) {
   const convo = useStore((s) => s.convo);
   const theme = useStore((s) => macSettingsOf(s)?.theme);
   // the other computers' bots, as the sidebar lists them (features/cloud/rosters.ts): found here too, opened on their computer
-  const { computers: all } = useComputers();
-  const computers = listedComputers(all);
+  const { listed: computers, plain, home } = useListed();
   const rosters = useRosters((s) => s.lists);
-  const away = computers.length > 1 ? computers.filter((c) => !c.current && rosters[c.key]).map((c) => ({ c, r: rosters[c.key]! })) : [];
+  const away = computers.length > 1 ? computers.filter((c) => !c.current && rosters[c.key]).map((c) => ({ c, r: { ...rosters[c.key]!, bots: listedBots(c, rosters[c.key]!.bots, home) } })) : [];
   const awayKey = away.map(({ c }) => c.key).join(' ');
   const [q, setQ] = useState('');
   // the sub-pages gone into, each with the query it left behind (back restores it)
@@ -304,7 +308,7 @@ function Palette({ onClose }: { onClose: () => void }) {
     }).concat(away.flatMap(({ c, r }) => buildRoster(r.bots, r.threads, { unread: {}, waiting: new Set() }).map(({ bot: x, latest, chat }): Row => {
       const last = preview(latest);
       return {
-        key: `bot:${c.key}/${x.id}`, bot: x, label: x.name, sub: `${c.short} · ${last || x.job}`, time: last ? latest?.updatedAt : undefined,
+        key: `bot:${c.key}/${x.id}`, bot: x, label: x.name, sub: plain ? last || x.job : `${c.short} · ${last || x.job}`, time: last ? latest?.updatedAt : undefined,
         find: [keywords(x.job), keywords(last, 0.4), keywords(c.name, 0.3)], verb: 'Open',
         run: () => void openOnComputer(c.key, { botId: x.id, ...(chat ? { threadId: chat.id } : {}) }),
       };
@@ -330,16 +334,18 @@ function Palette({ onClose }: { onClose: () => void }) {
       // Recent: what was picked here lately, still there to pick (any kind of row)
       const byKey = new Map<string, Row>();
       for (const r of [...botRows, ...groupRows, ...actionRows, ...nestedRows, ...settingRows()]) byKey.set(r.key, r);
-      for (const t of threads) byKey.set(`thread:${t.id}`, threadRow(t, botName(t.botId), t.botId !== selectedBotId));
+      const earlier = earlierChats(bots, threads);
+      for (const t of earlier) byKey.set(`thread:${t.id}`, threadRow(t, botName(t.botId), t.botId !== selectedBotId));
       const recent = recentKeys(picks, Date.now()).flatMap((k) => byKey.get(k) ?? []).filter((r) => r.key !== `thread:${selectedThreadId}`).slice(0, RECENT_PICKS);
       const shown = new Set(recent.map((r) => r.key));
       const fresh = (rows: Row[]) => rows.filter((r) => !shown.has(r.key));
-      const mine = selectedBotId ? recentChats(threads, selectedBotId).map((t) => threadRow(t, botName(t.botId), false)) : [];
+      const chats = filter === 'threads' ? earlier : earlier.filter((t) => t.botId === selectedBotId).slice(0, RECENT_THREADS);
+      const mine = chats.map((t) => threadRow(t, botName(t.botId), t.botId !== selectedBotId));
       return [
         { id: 'recent', label: tr('nav.palette.group.recent'), rows: recent },
         { id: 'bots', label: tr('nav.palette.group.bots'), rows: fresh(botRows) },
         { id: 'groups', label: tr('nav.palette.group.groups'), rows: fresh(groupRows) },
-        { id: 'threads', label: tr('nav.palette.group.threads'), rows: fresh(mine) },
+        { id: 'threads', label: tr('nav.palette.group.threads'), rows: filter === 'threads' ? mine : fresh(mine) },
         { id: 'actions', label: tr('nav.palette.group.actions'), rows: fresh(actionRows) },
       ].filter((g) => g.rows.length);
     }
